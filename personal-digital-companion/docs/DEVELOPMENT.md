@@ -9,6 +9,12 @@
 
 ## X 插件一键提交（2026-11-29 JST · 开发完成）
 
+插件 1.1.3 收到云端任务 ID 后自动关闭弹窗，提交失败时保留提示和重试入口。[自动关闭复核](reviews/X_PLUGIN_CLOSE_AFTER_SUBMIT_REVIEW_2026-11-29.md)
+
+插件 1.1.2 已更新原解压目录。打开弹窗时优先带入当前 X 帖子或文章，其它页面打开时自动从剪贴板带入 X 帖子分享链接，仍由用户点击提交。隔离 Chrome 用模拟剪贴板验证后，从原目录复测通过。[自动填入复核](reviews/X_PLUGIN_CLIPBOARD_AUTOFILL_REVIEW_2026-11-29.md)
+
+插件 1.1.1 支持在任意网页打开弹窗并粘贴 X 帖子或文章分享链接。在 X 页仍自动带入当前链接。隔离 Chrome 已验证，使用现有生产接口，无需更新 Worker 或桌面程序。[粘贴链接复核](reviews/X_PLUGIN_PASTE_LINK_REVIEW_2026-11-29.md)
+
 B 版已写入 `G:/selftool/extratools/x-cookie-helper`，源码版本 1.1.0。扩展读取当前 X 链接、预填东京时间名称、允许显式选视频或文章，并用本机保存的 subscriptions-api 现有 Access Service Token 提交云端任务，固定派给任一终端。相同提交号可重试，绯月侧兼容旧网页任务并按显式类型分流。[Token 复用复核](reviews/X_PLUGIN_TOKEN_REUSE_REVIEW_2026-11-29.md)
 
 实际隔离 Chrome、API Worker 候选、桌面专项 72 项和桌面壳均已通过。云端接入及 Token 配置、正式桌面安装和真实帖子验收待发布阶段。[设计与接线](X_PLUGIN_CLOUD_DESIGN.md) · [开发复核](reviews/X_PLUGIN_IMPLEMENTATION_REVIEW_2026-11-29.md)

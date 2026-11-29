@@ -1,6 +1,6 @@
 # 绯月 X 插件云端提交 · 详细设计草案
 
-2026-11-29 JST，用户已确认方案和 B 版布局并授权开发。插件、API Worker 候选和桌面源码已完成隔离验收，待云端接入及正式桌面安装。[最新需求](X_PLUGIN_CLOUD_REQUIREMENTS.md) · [开发复核](reviews/X_PLUGIN_IMPLEMENTATION_REVIEW_2026-11-29.md)
+2026-11-29 JST，原 B 版已完成云端接入及正式桌面安装。插件 1.1.3 支持从剪贴板自动填入 X 帖子链接及成功提交后关闭弹窗。[最新需求](X_PLUGIN_CLOUD_REQUIREMENTS.md) · [部署回执](releases/x-download-plugin-20261129/DEPLOYMENT_RECEIPT.md)
 
 ## 依据与范围
 
@@ -10,7 +10,7 @@
 
 ## 弹窗与设置
 
-打开弹窗时读取当前 X 标签页 URL。B 版将可编辑名称与「视频 / 文章」类型下拉放在同一行，名称初始值为东京时间，例如 `2026-11-29_153000`。帖子链接支持两种类型，文章专用链接只能选文章。无效链接显示原因并禁用提交。按钮「提交下载」承担确认动作，提交成功显示「已提交，等待终端领取」。目标固定为任一终端，省去设备列表。
+打开弹窗时优先带入当前 X 帖子或文章 URL。否则聚焦链接栏，用 `clipboardRead` 权限读取一次剪贴板，沿用现有解析器识别 `/status/` 分享地址，包含 `/video/1` 后缀。读取结束前若用户已编辑链接栏，保留用户的输入。链接栏仍可手动粘贴。B 版的名称与「视频 / 文章」继续并排，名称初始值为东京时间，例如 `2026-11-29_153000`。帖子链接支持两种类型，文章专用链接只能选文章。无效链接显示原因并禁用提交。结果未知后的重试将链接与其它任务参数一起锁定并复用已有提交号。按钮「提交下载」承担确认动作，收到云端任务 ID 后立即关闭弹窗，失败时在弹窗中显示提示。目标固定为任一终端。
 
 插件设置复用 `subscriptions-api` 已有的 Cloudflare Access Service Token（Client ID 和 Client Secret）。凭证保存在 `chrome.storage.local`，访问限定为扩展自身的受信上下文，浏览器重启后复用。凭证失效时提示更换。下载用 X 登录 Cookie 仍通过插件复制或导出，由用户交给绯月本机导入。[Cloudflare 服务 Token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) · [Chrome 扩展存储](https://developer.chrome.com/docs/extensions/reference/api/storage)
 
@@ -34,7 +34,7 @@
 
 ## 接入文件
 
-- 插件源码为 `G:/selftool/extratools/x-cookie-helper`，版本 1.1.0。访问和下载用凭证只由用户设置。
+- 插件源码为 `G:/selftool/extratools/x-cookie-helper`，版本 1.1.3。访问和下载用凭证只由用户设置。已加载的解压扩展在 `chrome://extensions` 重新加载以使用新版。
 - API Worker 以目标项目基线应用[入口与宿主补丁](releases/x-download-plugin-20261129/api-worker-entry.patch)，并复制 `agent/host/x-download-access.mjs` 及其 `agent/tasks/pc-types.mjs` 依赖。沿用上轮的 `agent/tasks/workspace.mjs` 接入项。种子 `agent/seeds/tasklist-x-download.sql` 同时处理初次安装及已有模板增加可选 `kind`，保留已有旧值。
 - 发布阶段使用既有 Access 策略及服务身份，无新增身份配置项。先确认所有可领取该任务的终端已更新，再验收插件提交。旧桌面会按链接推断类型，可能把普通帖的显式文章任务当成视频。验收覆盖现有服务身份的两条插件 POST 和标记后其它路由的拒绝，并回归旧客户端。[Workers Access 上下文](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
 - 主站仍按上轮三文件接入，其中 `chains.js` 在原入口隐藏插件专用 `kind`。桌面按上轮清单追加本次 `task-lifecycle.mjs` 和 `x-video.mjs` 的最终版本。代码与种子实际发布前，继续按各目标的发布审核和授权流程执行。
