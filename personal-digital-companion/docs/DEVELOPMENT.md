@@ -9,6 +9,8 @@
 
 ## X 插件一键提交（2026-11-29 JST · 开发完成）
 
+同日发布绯月云端任务管理的「X视频下载」表单预填。打开时尝试从剪贴板带入 X 帖子或文章链接，名称预填精确到秒的 14 位东京时间。[网页表单复核](reviews/X_WEB_DOWNLOAD_CLIPBOARD_REVIEW_2026-11-29.md) · [发布记录](releases/x-download-plugin-20261129/WEB_CLIPBOARD_DEPLOYMENT.md)
+
 插件 1.1.3 收到云端任务 ID 后自动关闭弹窗，提交失败时保留提示和重试入口。[自动关闭复核](reviews/X_PLUGIN_CLOSE_AFTER_SUBMIT_REVIEW_2026-11-29.md)
 
 插件 1.1.2 已更新原解压目录。打开弹窗时优先带入当前 X 帖子或文章，其它页面打开时自动从剪贴板带入 X 帖子分享链接，仍由用户点击提交。隔离 Chrome 用模拟剪贴板验证后，从原目录复测通过。[自动填入复核](reviews/X_PLUGIN_CLIPBOARD_AUTOFILL_REVIEW_2026-11-29.md)

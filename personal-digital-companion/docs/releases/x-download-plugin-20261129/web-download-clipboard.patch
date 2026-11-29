@@ -1,0 +1,31 @@
+diff --git a/myapp/src/client/companion/chains.js b/myapp/src/client/companion/chains.js
+index d204fcb..887c8f1 100644
+--- a/myapp/src/client/companion/chains.js
++++ b/myapp/src/client/companion/chains.js
+@@ -536,0 +537,14 @@ typeSelect.addEventListener('change', renderFields);
++const downloadTime = new Intl.DateTimeFormat('sv-SE', {
++  timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23',
++});
++
++async function fillDownloadLink({input, rule}, clipboard, loading) {
++  let edited = false;
++  input.addEventListener('input', () => { edited = true; }, {once: true});
++  const text = await clipboard;
++  if (edited || input.value || input.disabled || loading !== formLoad || !dialog.open) return;
++  const pattern = new RegExp(rule.pattern);
++  const link = text.match(/https?:\/\/[^\s<>"']+/g)?.find(url => pattern.test(url));
++  if (link) input.value = link;
++}
++
+@@ -545,0 +560 @@ async function openCreate(selected) {
++  const defaultName = dedicatedDownload ? downloadTime.format().replace(/\D/g, '') : '';
+@@ -555,0 +571,2 @@ async function openCreate(selected) {
++    // Safari 需要在打开表单的点击事件中发起读取，不能等模板请求返回。
++    const clipboard = dedicatedDownload ? navigator.clipboard?.readText().catch(() => '') : undefined;
+@@ -567,0 +585,6 @@ async function openCreate(selected) {
++    if (dedicatedDownload && typeSelect.value === xDownload) {
++      controls.find(item => item.name === 'name').input.value = defaultName;
++      const link = controls.find(item => item.name === 'url');
++      link.input.placeholder = '粘贴 X 帖子或文章链接';
++      if (clipboard) void fillDownloadLink(link, clipboard, loading);
++    }

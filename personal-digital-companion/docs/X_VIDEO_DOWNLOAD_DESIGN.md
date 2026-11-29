@@ -72,6 +72,8 @@
 
 ## 5. 界面
 
+绯月云端任务管理的专用「X视频下载」表单，在打开动作中发起一次剪贴板读取，复用下载模板的 URL 格式检查。有效链接填入空白 URL 栏，手动编辑优先。名称使用东京时间 `YYYYMMDDHHmmss`，例如 `20261129183045`。浏览器拒绝读取时照常显示表单，URL 栏可直接粘贴。已有提交号的表单继续保留原参数重试。沿用[任务管理页](TASK_WORKSPACE.md)记录的绯月设计约定、主站 `docs/design/development.md` 与全局 `FRAMEWORK_PREFERENCES.md`，只更新现有表单的前端脚本。[WebKit 剪贴板规则](https://webkit.org/blog/10855/async-clipboard-api/)
+
 以原型为准（去掉原型切换条与演示抽屉）。补充：队列页有暂停任务时给「全部继续」；等待更新时横幅给「取消更新」；多段成品在卡片上给分段播放按钮；登记小窗改地址或切模式时自动清除「更新重抓」状态。列表每页 8 条，缩略图进入视口才读取（缺缓存时对本地视频按需懒生成）；读取失败给重试。
 
 路径配置：环境变量 `COMPANION_YTDLP`，否则 `.local-tools.json` 的 `ytDlp`；`ffmpeg` 沿用 `COMPANION_FFMPEG` 或 `.local-tools.json`（均每次使用时读取，改配置不必重启）。`xDownloadRoot` / `COMPANION_X_DOWNLOAD_ROOT` 于绯月启动时读取，修改后需重启绯月生效。
