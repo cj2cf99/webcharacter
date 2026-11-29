@@ -73,6 +73,11 @@ export function attachXVideo(electron,{root,bundle,profile,downloadRoot,notify,v
     thumb:id=>core.thumbnail(id),
     play:(id,index)=>core.play(id,index),
     reveal:id=>core.reveal(id),
+    'copy-path':id=>{
+      const paths=core.referencePaths(id);
+      clipboard.writeText(paths.join('\n'));
+      return {message:paths.length===1?'已复制文件地址':`已复制 ${paths.length} 个文件地址`};
+    },
     archive:id=>core.archive(id),
     clipboard:()=>parseXUrl(clipboard.readText(),{allowArticle:true})?.url??'',
     'cookie-import':text=>core.importCookies(text),

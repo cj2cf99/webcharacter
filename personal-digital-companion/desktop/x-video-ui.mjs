@@ -84,6 +84,7 @@ function videoCard(item,index){
   actions.append(
     button(isArticle?'📖 打开':'▶ 播放','btn-play',play(first)),
     button('📂','',act(()=>api.reveal(item.id)),isArticle?'打开文章目录':'打开所在文件夹'),
+    button('复制地址','btn-copy-path',act(()=>api.copyPath(item.id)),isArticle?'复制 article.md 的完整路径':'复制视频文件的完整路径'),
     button('📦 归档','btn-archive',act(async()=>{
       card.classList.add('archiving');
       try{return await api.archive(item.id);}

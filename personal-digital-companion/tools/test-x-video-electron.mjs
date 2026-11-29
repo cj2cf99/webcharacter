@@ -4,9 +4,9 @@
 import * as electron from 'electron';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {isAbsolute,join,resolve} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {attachXVideo} from '../desktop/x-video-host.mjs';
 import {buildExtractionScript} from '../desktop/x-article.mjs';
@@ -19,6 +19,8 @@ mkdirSync(join(profile,'desktop'));
 for(const file of ['panel-titlebar.json','x-video-preload.cjs','conversation-preload.cjs'])copyFileSync(join(root,'desktop',file),join(profile,'desktop',file));
 const bundle=join(root,'output/desktop-bundle');
 const wait=ms=>new Promise(done=>setTimeout(done,ms));
+// 提交的名称后面带时间，按名称前缀和分段号匹配成品文件。
+const catPart=n=>new RegExp(String.raw`猫咪踩奶日常_\d{4}-\d{2}-\d{2}_\d{6}-`+n+String.raw`\.mp4$`);
 electron.app.setPath('userData',profile);
 electron.app.on('window-all-closed',()=>{});
 // 隐藏窗口不推进动画与重绘：不抢焦点地显示在屏幕外。
@@ -71,16 +73,20 @@ async function main(){
   mkdirSync(out,{recursive:true});
   electron.nativeTheme.themeSource='light';
   const runtime={...electron,BrowserWindow:TestWindow,
-    clipboard:{readText:()=>clipboardText},
+    clipboard:{readText:()=>clipboardText,writeText:text=>{clipboardText=text;}},
     shell:{openPath:async path=>{opened.push(path);return '';},showItemInFolder:path=>opened.push('reveal:'+path)},
     dialog:{showOpenDialog:async()=>({canceled:!cookiePick,filePaths:cookiePick?[cookiePick]:[]})},
     safeStorage:electron.safeStorage};
   let history;
   const checks=createReminderChecks({profile,isBusy:()=>false,changed:()=>history?.panel?.webContents.send('conversation:checks-changed')});
+  const fixtureImage='https://pbs.twimg.com/media/ArticleIllustration?format=jpg&name=small';
   const host=attachXVideo(runtime,{root,bundle,profile,downloadRoot:dl,notify:notice=>checks.upsertNotice(notice),
-    overrides:{spawn,kill,tools:()=>({ytDlp:'fake-yt-dlp',ffmpeg:'fake-ffmpeg'}),fetcher:async()=>Response.json({tag_name:latest}),
+    overrides:{spawn,kill,tools:()=>({ytDlp:'fake-yt-dlp',ffmpeg:'fake-ffmpeg'}),
+      fetcher:async url=>url.startsWith('https://pbs.twimg.com/media/')?new Response(picture(2)):Response.json({tag_name:latest}),
       fetchArticle:async req=>({type:'article',title:'测试文章标题',author:'@art',url:req.url,publishedAt:'2026-11-28T03:00:00Z',
-        text:'文章正文',links:{},media:[],quote:null,replies:[]})}});
+        text:'离线阅读正文\n\n图后的段落',links:{},media:[{type:'image',url:fixtureImage,alt:'归档图片'}],
+        body:[{tag:'p',children:['离线阅读正文']},{media:fixtureImage},{tag:'h2',children:['图后的段落']},
+          {tag:'ul',children:[{tag:'li',children:['测试条目']}] }],quote:null,replies:[]})}});
   history=attachConversationDetails(runtime,{root,profile,bundle,visible:true,history:{read:async()=>[]},readTasks:()=>[],checks,xVideo:host});
   const core=host.core;
   const link=n=>`https://x.com/demo_${n}/status/${1890000000000+n}`;
@@ -233,9 +239,14 @@ async function main(){
     await m("document.getElementById('search').value='踩奶';document.getElementById('search').dispatchEvent(new Event('input'))");
     await until(async()=>await m("document.querySelectorAll('#library .vcard').length")===1,'搜索回到第一页');
     await m("document.querySelectorAll('#library .seg-pills button')[1].click()");
-    await until(()=>opened.some(path=>path.endsWith('猫咪踩奶日常-2.mp4')),'分段播放');
+    await until(()=>opened.some(path=>catPart(2).test(path)),'分段播放');
     await m("document.querySelector('#library .vcard-actions button:nth-child(2)').click()");
     await until(()=>opened.some(path=>path.startsWith('reveal:')),'打开位置');
+    await m("document.querySelector('#library .btn-copy-path').click()");
+    await until(()=>m("document.getElementById('toast').textContent.includes('已复制 3 个文件地址')"),'复制视频地址');
+    const copiedVideos=clipboardText.split('\n');
+    assert.equal(copiedVideos.length,3);
+    assert.ok(copiedVideos.every((path,index)=>isAbsolute(path)&&existsSync(path)&&catPart(index+1).test(path)));
 
     // ---- 提醒记录卡片 ----
     await history.open(null,'notices');
@@ -251,7 +262,7 @@ async function main(){
     await shot('notice-light',review);
     const before=opened.length;
     await r("document.querySelector('.xv-player').click()");
-    await until(()=>opened.length===before+1&&opened.at(-1).endsWith('猫咪踩奶日常-1.mp4'),'提醒播放');
+    await until(()=>opened.length===before+1&&catPart(1).test(opened.at(-1)),'提醒播放');
     review.setSize(360,540);electron.nativeTheme.themeSource='dark';await wait(300);
     const overflow=await r(`(()=>{const main=document.querySelector('main'),limit=main.getBoundingClientRect().left+main.clientWidth;
       return {page:document.documentElement.scrollWidth-innerWidth,main:main.scrollWidth-main.clientWidth,
@@ -261,7 +272,7 @@ async function main(){
     electron.nativeTheme.themeSource='light';
     // 归档后旧提醒说明去向。
     await m("document.querySelector('#library .btn-archive').click()");
-    await until(()=>existsSync(join(dl,'archive','猫咪踩奶日常-3.mp4')),'归档移动');
+    await until(()=>existsSync(join(dl,'archive'))&&readdirSync(join(dl,'archive')).some(file=>catPart(3).test(file)),'归档移动');
     await until(async()=>await m("document.querySelectorAll('#library .vcard').length")===0,'归档后脱离列表');
     await r("document.querySelector('[data-filter=all]').click()");
     await until(()=>r("[...document.querySelectorAll('.notice .fy-title')].some(n=>n.textContent.includes('猫咪踩奶日常'))"),'全部提醒');
@@ -331,29 +342,54 @@ async function main(){
       await until(()=>q2("!document.getElementById('download').disabled"),'提交返回');
     };
     await submit2('https://x.com/art/status/998877','电子文章');
-    await until(()=>core.library({}).items.some(it=>it.kind==='article'&&it.name==='电子文章'),'文章落盘');
+    await until(()=>core.library({}).items.some(it=>it.kind==='article'&&it.name.startsWith('电子文章_')),'文章落盘');
     await submit2('https://x.com/art/status/998877','');
     await until(()=>q2("!document.getElementById('overwriteBtn').hidden"),'重复文章显示更新重抓按钮');
     assert.equal(await q2("document.getElementById('jumpQueue').textContent"),'查看已下载 →','重复文章引导查看已下载');
     await host.openManage('library');
     const m2=code=>host.managePanel.webContents.executeJavaScript(code);
     await until(()=>m2("[...document.querySelectorAll('#library .vcard')].some(c=>c.textContent.includes('📄 文章'))"),'管理页显示文章卡片');
+    await m2("document.querySelector('#library .vcard .btn-copy-path').click()");
+    await until(()=>m2("document.getElementById('toast').textContent.includes('已复制文件地址')"),'复制文章文字地址');
+    assert.ok(isAbsolute(clipboardText)&&clipboardText.endsWith('article.md')&&existsSync(clipboardText));
     await m2("document.querySelector('#library .vcard .btn-play').click()");
-    await until(()=>opened.some(p=>p.endsWith('article.md')),'点击打开文章');
+    await until(()=>opened.some(p=>p.endsWith('article.html')),'点击打开 HTML 文章');
+    const readingPath=opened.find(p=>p.endsWith('article.html'));
+    const reader=new TestWindow({width:900,height:700,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+    try{
+      await reader.loadFile(readingPath);
+      reader.show();
+      const read=code=>reader.webContents.executeJavaScript(code);
+      await until(()=>read("document.querySelector('article img')?.naturalWidth === 320"),'浏览器读取本地原图');
+      assert.equal(await read("[...document.querySelector('article').children].map(n=>n.tagName).join(',')"),'P,IMG,H2,UL');
+      assert.equal(await read("document.querySelector('article img').alt"),'归档图片');
+      await shot('article-reading-light',reader);
+      reader.setSize(360,720);
+      electron.nativeTheme.themeSource='dark';
+      await until(()=>read("matchMedia('(prefers-color-scheme: dark)').matches"),'阅读版切换深色');
+      assert.equal(await read('document.documentElement.scrollWidth > innerWidth'),false);
+      await shot('article-reading-narrow-dark',reader);
+    }finally{reader.destroy();electron.nativeTheme.themeSource='light';}
     await history.open(null,'notices');
     await r("document.querySelector('[data-filter=all]').click()");
     await until(()=>r("[...document.querySelectorAll('.notice .fy-title')].some(n=>n.textContent.includes('X文章归档完成'))"),'提醒列表含文章');
     await pick('X文章归档完成');
     await until(async()=>await r("document.querySelector('.xv-play')?.textContent")==='📖','提醒显示打开文章图标');
     await m2("document.querySelector('#library .vcard .btn-archive').click()");
-    await until(()=>existsSync(join(dl,'archive','电子文章_998877','article.md')),'文章整目录归档');
+    await until(()=>existsSync(join(dl,'archive'))&&readdirSync(join(dl,'archive')).some(name=>name.startsWith('电子文章_')&&name.endsWith('_998877')
+      &&['article.md','article.html','01.jpg'].every(file=>existsSync(join(dl,'archive',name,file)))),'文章整目录归档');
     host.quickPanel?.close();host.managePanel?.close();
 
     // ---- 隔离页面夹具检查 buildExtractionScript DOM 提取 ----
     const fxWin=new TestWindow({width:800,height:600,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
-    const fixtureHtml=`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body>
+    const fixtureHtml=`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"></head><body>
       <header><button>Log in</button><button>Sign in to X</button></header>
-      <div data-testid="twitterArticleReadView"><h1 data-testid="twitter-article-title">公开长文标题</h1><div>这是长文完整正文内容比主贴更长。</div></div>
+      <div data-testid="twitterArticleReadView"><h1 data-testid="twitter-article-title">公开长文标题</h1>
+        <div data-testid="article-cover-image"><img data-src="https://pbs.twimg.com/media/Cover" alt="封面"></div>
+        <div data-testid="article-content"><p>这是长文完整正文。</p>
+          <img data-src="https://pbs.twimg.com/media/Inline" alt="正文配图"><h2>图片后的小标题</h2>
+          <p><span style="font-weight:700">加粗文字</span></p><ol><li>列表第一项</li></ol>
+        </div></div>
       <div data-testid="cellInnerDiv"><article data-testid="tweet">
         <div data-testid="User-Name"><a href="/author1">@author1</a></div>
         <a href="https://x.com/author1/status/777"><time datetime="2026-11-28T03:00:00Z"></time></a>
@@ -372,6 +408,10 @@ async function main(){
     fxWin.destroy();
     assert.equal(extracted.type,'article','公开 Article 页眉含 Log in 不误判未登录');
     assert.equal(extracted.title,'公开长文标题');
+    assert.deepEqual(extracted.media.map(({url,alt})=>[url,alt]),
+      [['https://pbs.twimg.com/media/Cover','封面'],['https://pbs.twimg.com/media/Inline','正文配图']]);
+    assert.deepEqual(extracted.body.flat(Infinity).filter(node=>node&&typeof node==='object').map(node=>node.media||node.tag),
+      ['https://pbs.twimg.com/media/Cover','p','https://pbs.twimg.com/media/Inline','h2','p','ol']);
     assert.equal(extracted.quote?.text,'引用贴内部正文');
     assert.equal(extracted.links['https://t.co/cut'],undefined,'截断链接不写入直映字典');
     assert.deepEqual(extracted.replies.map(x=>x.text),['第一条有效回复'],'跳过广告并在垃圾折叠区停止');

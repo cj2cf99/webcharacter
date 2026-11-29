@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('xVideo',{
   thumb:call('thumb'),
   play:call('play'),
   reveal:call('reveal'),
+  copyPath:call('copy-path'),
   archive:call('archive'),
   clipboard:call('clipboard'),
   importCookies:call('cookie-import'),

@@ -1,4 +1,5 @@
-import {pcRegistrations,PC_IMAGE_GENERATE} from '../agent/tasks/pc-types.mjs';
+import {pcRegistrations,PC_IMAGE_GENERATE,PC_X_DOWNLOAD} from '../agent/tasks/pc-types.mjs';
+import {parseXUrl} from './x-video.mjs';
 import {join} from 'node:path';
 import {getDeviceIdentity} from '../agent/devices/identity.mjs';
 import {createTaskExecutor} from '../agent/execution/runner.mjs';
@@ -26,7 +27,7 @@ export function interruptionDetail(task) {
   const time=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',dateStyle:'medium',timeStyle:'medium'}).format(new Date(date));
   return `任务：${task.metadata?.name||task.type} (${task.task_id})\n参数：${JSON.stringify(task.params)}\n最后记录：${last?`第${last.attempt_no}次 ${last.status}`:task.status}，${time} JST\n结果未知，可能已产生部分操作。重做可能重复原操作。`;
 }
-export async function createDesktopTasks({profile,dialog,request,handlerModule,pollerOptions={},memory,safeStorage,generateImage,openImage,desktopBusy=()=>false,onAutomaticProgress=()=>{},onExecutionChange=()=>{},
+export async function createDesktopTasks({profile,dialog,request,handlerModule,pollerOptions={},memory,safeStorage,generateImage,openImage,enqueueXDownload,desktopBusy=()=>false,onAutomaticProgress=()=>{},onExecutionChange=()=>{},
   hasRoom=()=>true,beforeExecute=async()=>{},registrationMayStart=()=>true}={}) {
   // 正式工作队列（docs/FORMAL_WORK_QUEUE.md）：hasRoom 为本地待处理是否还有名额；beforeExecute 在每个任务开始执行前等待正在执行的登记批次并让闲时工作暂停。
   const identity=await getDeviceIdentity(profile);
@@ -71,6 +72,19 @@ export async function createDesktopTasks({profile,dialog,request,handlerModule,p
       if(Object.keys(params).length!==1||typeof params.prompt!=='string'||!params.prompt.trim()||params.prompt.length>2000)throw Error('生图描述需为 1 至 2000 字。');
     },
     execute:({prompt},taskId)=>generateImage(prompt,taskId)
+  };
+  if(enqueueXDownload)threads.handlers[PC_X_DOWNLOAD]={
+    risk:'L1',
+    validate({url,kind}){
+      if(kind!==undefined&&kind!=='video'&&kind!=='article')throw Error('未知的 X 下载类型');
+      if(!parseXUrl(url,{allowArticle:kind!=='video'}))throw Error('X 链接无效');
+    },
+    async execute({url,name,kind}){
+      const parsed=parseXUrl(url,{allowArticle:true});
+      const {status}=await enqueueXDownload({url:parsed.url,name,kind:kind??(parsed.articlePath?'article':'video'),
+        source:'cloud',preserveTimeName:kind!==undefined});
+      return {status};
+    }
   };
   if(request&&!handlerModule)for(const type of Object.keys(pcRegistrations))threads.handlers[type]={
     risk:'L2',
@@ -169,6 +183,8 @@ export async function createDesktopTasks({profile,dialog,request,handlerModule,p
         try{outcome=await Promise.race([claimed.then(()=>'claimed'),run]);}
         finally{claimWaiters.delete(task.task_id);automaticTask=null;if(outcome!=='claimed')onAutomaticProgress(null);}
         if(outcome==='stop'||outcome==='ended')break;
+        // X 下载只是登记到本机队列：等它回传完再看下一项，否则下一项会被未结算记录挡到下一轮。
+        if(task.type===PC_X_DOWNLOAD&&outcome==='claimed'&&await run==='stop')break;
       }
     },
   }):null;
@@ -194,11 +210,13 @@ export async function createDesktopTasks({profile,dialog,request,handlerModule,p
       const auto=automaticTask?.id===receipt.task.task_id?automaticTask:null,automatic=Boolean(auto);
       claimWaiters.get(receipt.task.task_id)?.();
       // 逐个执行：等前一个本机任务结束，再等正在执行的登记批次，然后开始。
-      const previous=executionTail;let release;
-      executionTail=new Promise(resolve=>{release=resolve;});
+      // X 下载只是登记到本机下载队列：不排这个队，直接执行。
+      const direct=receipt.task.type===PC_X_DOWNLOAD;
+      const previous=executionTail;let release=()=>{};
+      if(!direct)executionTail=new Promise(resolve=>{release=resolve;});
       const pending=(async()=>{
         try{
-          await previous;await beforeExecute();
+          if(!direct){await previous;await beforeExecute();}
           if(automatic)onAutomaticProgress({title:auto.title,stage:receipt.task.type===PC_IMAGE_GENERATE?'等待生图结果':'正在本机执行'});
           executing++;
           try{onExecutionChange();return await sync.executeClaimed(receipt);}finally{executing--;onExecutionChange();}
@@ -219,7 +237,7 @@ export async function createDesktopTasks({profile,dialog,request,handlerModule,p
       }finally{
         inFlight.delete(pending);
         if(automatic)onAutomaticProgress(null);
-        if(automatic&&completed){
+        if(automatic&&completed&&completed.type!==PC_X_DOWNLOAD){
           const title=completed.definition?.name||auto.title;
           void reportCompletion(completed,title,uploaded).catch(()=>traffic.write({direction:'local',route:'自动任务完成汇报',error:'未能显示回执'}));
         }

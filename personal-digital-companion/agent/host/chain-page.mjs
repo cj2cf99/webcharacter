@@ -5,11 +5,12 @@ const filters = (id, label) => `<div class="companion-filters" id="${id}" role="
   <button type="button" data-scope="COMPLETED" aria-pressed="false">已完成</button>
   <button type="button" data-scope="" aria-pressed="true">全部</button>
 </div>`;
-const sectionTop = (title, stateId, stateLabel, refreshId, createId, createLabel) => `<div class="companion-section-top">
+const sectionTop = (title, stateId, stateLabel, refreshId, createId, createLabel, extraAction = '') => `<div class="companion-section-top">
   <div class="companion-section-heading">
     <h2>${title}</h2>
     <div class="companion-actions">
       ${createId ? `<button type="button" id="${createId}" class="t-btn" data-static-action="create">${createLabel}</button>` : ''}
+      ${extraAction}
       <button type="button" id="${refreshId}" class="t-btn" data-static-action="refresh">刷新</button>
     </div>
   </div>
@@ -38,7 +39,8 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     <button type="button" id="companion-more" hidden>加载更多</button>
   </section>
   <section id="task-panel" aria-label="单条任务" hidden>
-    ${sectionTop('单条任务','task-state','单条任务状态','task-refresh','task-new','新建任务')}
+    ${sectionTop('单条任务','task-state','单条任务状态','task-refresh','task-new','新建任务',
+      '<button type="button" id="task-x-download" class="t-btn" data-static-action="create">X视频下载</button>')}
     <p id="task-feedback" class="companion-status" role="status"></p>
     <div id="task-list" class="companion-list"></div><p id="task-status" class="companion-status" role="status"></p>
     <button type="button" id="task-more" hidden>加载更多</button>
@@ -57,7 +59,7 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   </div></div>
   <dialog id="task-create" aria-labelledby="task-create-title">
     <form id="task-form"><div class="companion-heading"><h2 id="task-create-title">新建单条任务</h2><button type="button" id="task-create-close" aria-label="关闭">×</button></div>
-      <label>任务模板<select id="task-type" required></select></label>
+      <label id="task-type-field">任务模板<select id="task-type" required></select></label>
       <div id="task-target-field" hidden>
         <label>目标设备<select id="task-target" aria-describedby="task-target-message"></select></label>
         <small id="task-target-message" class="companion-field-message" hidden></small>

@@ -88,8 +88,7 @@ function renderQuote(quote){
   if(!quote)return '';
   const head=`> 引用 ${quote.author||'@unknown'}${quote.url?` ([原链](${quote.url}))`:''}`;
   const body=String(quote.text||'').split(/\r?\n/).map(line=>'> '+line).join('\n');
-  const media=(quote.localMedia??[]).map(m=>m.type==='video'?`> [引用视频](${m.rel})`:`> ![引用图片](${m.rel})`).join('\n');
-  return [head,body,media].filter(Boolean).join('\n');
+  return [head,body].filter(Boolean).join('\n');
 }
 
 export function renderArticleMarkdown(doc){
@@ -111,7 +110,6 @@ export function renderArticleMarkdown(doc){
   const metaLine=[doc.author,doc.publishedAt?`发布：${doc.publishedAt}`:'',doc.url?`[原帖](${doc.url})`:''].filter(Boolean).join(' · ');
   if(metaLine)blocks.push(metaLine);
   if(doc.text)blocks.push(doc.text);
-  for(const m of doc.localMedia??[])blocks.push(m.type==='video'?`[视频](./${m.file})`:`![配图](./${m.file})`);
   if(doc.quote)blocks.push(renderQuote(doc.quote));
 
   if(doc.replies?.length){
@@ -119,7 +117,6 @@ export function renderArticleMarkdown(doc){
     doc.replies.forEach((reply,index)=>{
       const parts=[`### ${index+1}. ${reply.author||'@unknown'}`+(reply.publishedAt?` · ${reply.publishedAt}`:'')];
       if(reply.text)parts.push(reply.text);
-      for(const m of reply.localMedia??[])parts.push(m.type==='video'?`[视频](./${m.file})`:`![配图](./${m.file})`);
       if(reply.quote)parts.push(renderQuote(reply.quote));
       blocks.push(parts.join('\n\n'));
     });
@@ -128,6 +125,76 @@ export function renderArticleMarkdown(doc){
     blocks.push('## 未下载媒体\n'+doc.failedMedia.map(f=>`- ${f.url}（${f.error}）`).join('\n'));
   }
   return lines.join('\n')+'\n'+blocks.filter(Boolean).join('\n\n')+'\n';
+}
+
+const ARTICLE_TAGS=new Set(['a','b','blockquote','br','code','div','em','figcaption','figure','h1','h2','h3','h4','h5','h6','hr',
+  'i','li','ol','p','pre','s','strong','table','tbody','td','th','thead','tr','u','ul']);
+const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const safeWebLink=value=>/^https?:\/\/[^\s]+$/i.test(value??'')?escapeHtml(value):'';
+function articleLink(url,label){
+  const href=safeWebLink(url);
+  return href?`<a href="${href}" rel="noreferrer">${escapeHtml(label)}</a>`:escapeHtml(label);
+}
+function articleMedia(media){
+  if(!/^[0-9]+\.[a-z0-9]+$/i.test(media.file))return '';
+  const src='./'+media.file;
+  if(media.type==='video')return `<figure><video src="${src}" controls playsinline preload="none"></video><figcaption><a href="${src}">打开视频文件</a></figcaption></figure>`;
+  return `<img src="${src}" alt="${escapeHtml(media.alt||'文章配图')}" loading="lazy">`;
+}
+function articleContent(post){
+  const local=post.localMedia??[],inline=new Set();
+  function render(node){
+    if(typeof node==='string')return escapeHtml(node);
+    if(Array.isArray(node))return node.map(render).join('');
+    if(node?.media){
+      const items=local.filter(item=>item.url===node.media);
+      for(const item of items)inline.add(item.file);
+      return items.length?items.map(articleMedia).join(''):'<span class="missing">此处媒体未能保存</span>';
+    }
+    if(!ARTICLE_TAGS.has(node?.tag))return '';
+    const children=render(node.children??[]);
+    if(node.tag==='a'){
+      const href=safeWebLink(node.href);
+      return href?`<a href="${href}" rel="noreferrer">${children}</a>`:children;
+    }
+    if(node.tag==='br'||node.tag==='hr')return `<${node.tag}>`;
+    return `<${node.tag}>${children}</${node.tag}>`;
+  }
+  const rich=render(post.body??[]).trim();
+  const text=post.text?`<div class="plain">${escapeHtml(post.text)}</div>`:'';
+  return (rich||text)+local.filter(item=>!inline.has(item.file)).map(articleMedia).join('');
+}
+
+export function renderArticleHtml(doc){
+  const title=doc.title||doc.author||'X 文章归档';
+  const meta=post=>[escapeHtml(post.author),escapeHtml(post.publishedAt?.replace('T',' ').replace('+09:00',' JST')),
+    post.url?articleLink(post.url,'查看原帖'):''].filter(Boolean).join(' · ');
+  const quote=post=>post?`<aside><p class="meta">引用 · ${meta(post)}</p>${articleContent(post)}</aside>`:'';
+  const replies=(doc.replies??[]).map(reply=>`<section class="reply"><p class="meta">${meta(reply)}</p>${articleContent(reply)}${quote(reply.quote)}</section>`).join('');
+  const missing=(doc.failedMedia??[]).map(item=>`<li>${articleLink(item.url,item.url)} · ${escapeHtml(item.error)}</li>`).join('');
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src file:; media-src file:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><title>${escapeHtml(title)}</title>
+<style>
+  :root{color-scheme:light dark;--paper:#f6f3ed;--surface:#fffefa;--ink:#232523;--muted:#636760;--line:#deded3;--accent:#2c685b}
+  @media(prefers-color-scheme:dark){:root{--paper:#171b19;--surface:#202622;--ink:#e9eae3;--muted:#b3bdb2;--line:#414b43;--accent:#8fd1ba}}
+  *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.75 system-ui,"Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+  main{max-width:54rem;margin:clamp(0rem,4vw,3rem) auto;padding:clamp(1.25rem,5vw,3.75rem);background:var(--surface)}
+  header{border-top:4px solid var(--accent);border-bottom:1px solid var(--line);padding:1rem 0 1.35rem;margin-bottom:1.6rem}
+  h1,h2,h3,h4{line-height:1.28}h1{font-size:clamp(1.8rem,5vw,3.15rem);margin:.3em 0 .45em;letter-spacing:-.025em}
+  p,ul,ol,figure,.plain{margin:0 0 1rem}.plain{white-space:pre-wrap}.meta,figcaption,.missing{font-size:.88rem;color:var(--muted);margin:0}
+  a{color:var(--accent);text-underline-offset:.18em}img,video{display:block;max-width:100%;height:auto;margin:1.25rem auto;border-radius:.45rem}
+  figure img,figure video{margin-bottom:.35rem}figcaption{text-align:center}aside,blockquote{margin:1.25rem 0;padding:.8rem 1rem;border-left:3px solid var(--accent);background:var(--paper)}
+  .reply,details{border-top:1px solid var(--line);padding:1rem 0}.reply .meta,aside .meta{margin-bottom:.45rem}
+  pre{overflow:auto;padding:.8rem;background:var(--paper)}td,th{padding:.25em .5em;border-bottom:1px solid var(--line)}
+  @media print{main{margin:0;padding:0}body,main{background:white;color:black}img,figure,aside{break-inside:avoid}}
+</style></head><body><main>
+<header><h1>${escapeHtml(title)}</h1><p class="meta">${meta(doc)}</p></header>
+<article>${articleContent(doc)}${quote(doc.quote)}</article>
+${replies?`<section aria-label="回复"><h2>回复</h2>${replies}</section>`:''}
+${missing?`<details><summary>未保存的媒体</summary><ul>${missing}</ul></details>`:''}
+</main></body></html>`;
 }
 
 // 轻量读取 article.md 头部 frontmatter，供目录同步重建索引（不依赖第三方 YAML 库）。
@@ -166,7 +233,8 @@ export function buildExtractionScript(repliesLimit){
     const urlNow = location.href;
     const bodyText = (document.body?.innerText || '').trim();
     const listTweets = () => [...document.querySelectorAll('article[data-testid="tweet"]')];
-    const articleView = document.querySelector('[data-testid="twitterArticleReadView"], [data-testid="article-content"]');
+    const articleFrame = document.querySelector('[data-testid="twitterArticleReadView"]');
+    const articleView = (articleFrame || document).querySelector('[data-testid="article-content"]') || articleFrame;
     const hasContent = Boolean(articleView || listTweets().length);
     if (/\\/i\\/flow\\/login/.test(urlNow) || /Sign in to X|登录 X|Log in/i.test(bodyText) && !hasContent) {
       return { blocked: 'login', message: 'X 登录态失效或未登录，请通过插件重新导入 Cookie。' };
@@ -233,20 +301,60 @@ export function buildExtractionScript(repliesLimit){
       }
       return map;
     }
+    function imageMedia(img) {
+      const srcset = (img.getAttribute('srcset') || '').split(',')[0].trim().split(/\\s+/)[0];
+      for (const source of [img.getAttribute('data-src'), img.getAttribute('data-original'), img.currentSrc, img.src, srcset]) {
+        if (!/^https?:\\/\\//i.test(source || '') || /profile_images|emoji/.test(source)) continue;
+        return { type: 'image', url: source, alt: img.alt || '' };
+      }
+      return null;
+    }
     function extractMedia(root, statusHref, exclude) {
       const media = [];
       for (const img of root?.querySelectorAll('[data-testid="tweetPhoto"] img, [data-testid="article-cover-image"] img, [data-testid="twitterArticleReadView"] img') || []) {
         if (exclude && exclude.contains(img)) continue;
-        if (img.src && !img.src.includes('profile_images') && !img.src.includes('emoji')) media.push({ type: 'image', url: img.src });
+        const item = imageMedia(img);
+        if (item) media.push(item);
       }
       const hasVideo = [...(root?.querySelectorAll('[data-testid="videoPlayer"], video') || [])].some(v => !exclude || !exclude.contains(v));
       if (hasVideo && statusHref) media.push({ type: 'video', url: statusHref });
       return media;
     }
-    function extractTweet(el) {
+    function extractAuthor(el) {
       const userLinks = [...el.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')];
       const handleLink = userLinks.find(a => /^\\/[A-Za-z0-9_]+$/.test(a.getAttribute('href') || ''));
-      const author = handleLink ? '@' + handleLink.getAttribute('href').slice(1) : '';
+      return handleLink ? '@' + handleLink.getAttribute('href').slice(1) : '';
+    }
+    function extractArticleBody(root, title, postHref, media) {
+      const tags = new Set(${JSON.stringify([...ARTICLE_TAGS])});
+      const seen = new Set(media.map(item => item.url));
+      function addMedia(item) {
+        if (!item) return [];
+        if (!seen.has(item.url)) { seen.add(item.url); media.push(item); }
+        return { media: item.url };
+      }
+      function walk(node) {
+        if (node.nodeType === 3) return node.nodeValue || '';
+        if (node.nodeType !== 1 || node === title || node.hidden ||
+            node.matches('script, style, iframe, svg, form, button, template, [data-testid="User-Name"], [data-testid="quoteTweet"]')) return [];
+        const tag = node.localName;
+        if (tag === 'img') return addMedia(imageMedia(node));
+        if (tag === 'video' || node.matches('[data-testid="videoPlayer"]'))
+          return postHref ? addMedia({ type: 'video', url: postHref }) : [];
+        let children = [...node.childNodes].map(walk);
+        if (tag === 'span') {
+          const weight = node.style.fontWeight;
+          if (weight === 'bold' || Number(weight) >= 600) children = [{ tag: 'strong', children }];
+          if (node.style.fontStyle === 'italic') children = [{ tag: 'em', children }];
+        }
+        if (tag === 'a') return { tag, href: node.href, children };
+        return tags.has(tag) ? { tag, children } : children;
+      }
+      const cover = articleFrame?.querySelector('[data-testid="article-cover-image"] img');
+      return [cover && !root.contains(cover) ? addMedia(imageMedia(cover)) : [], ...[...root.childNodes].map(walk)];
+    }
+    function extractTweet(el) {
+      const author = extractAuthor(el);
       const quoteEl = findQuote(el);
       const timeEl = ownTimeEl(el, quoteEl);
       const postHref = timeEl?.closest('a')?.href || urlNow;
@@ -288,11 +396,13 @@ export function buildExtractionScript(repliesLimit){
       type = 'article';
       const h = document.querySelector('[data-testid="twitter-article-title"], h1');
       title = (h?.innerText || '').trim();
-      const articleBody = (articleView.innerText || '').trim();
-      if (articleBody && articleBody.length > mainTweet.text.length) mainTweet.text = articleBody;
-      const articleMedia = extractMedia(articleView, mainTweet.url, null);
-      const seen = new Set(mainTweet.media.map(m => m.url));
-      for (const m of articleMedia) if (!seen.has(m.url)) mainTweet.media.push(m);
+      let articleBody = (articleView.innerText || '').trim();
+      if (title && h && articleView.contains(h) && articleBody.startsWith(title))
+        articleBody = articleBody.slice(title.length).trim();
+      if (articleBody) mainTweet.text = articleBody;
+      mainTweet.author = extractAuthor(articleFrame || articleView) || mainTweet.author;
+      Object.assign(mainTweet.links, extractLinks(articleView));
+      mainTweet.body = extractArticleBody(articleView, h, mainTweet.url, mainTweet.media);
     }
     if (!mainTweet.author || (!mainTweet.text && !mainTweet.media.length && !mainTweet.quote)) {
       return { blocked: 'empty', message: '未提取到有效帖子内容（缺少作者或正文/媒体为空），已中止保存。' };

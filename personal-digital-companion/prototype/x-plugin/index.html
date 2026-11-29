@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>绯月 · X 下载插件预览</title>
+<style>
+  :root {
+    color-scheme: light;
+    --canvas: light-dark(#f3ebe6, #211b23);
+    --paper: light-dark(#fffaf3, #29212a);
+    --surface: light-dark(#fffdf9, #332a34);
+    --soft: light-dark(#f6edf2, #423142);
+    --ink: light-dark(#382831, #f4e8e4);
+    --muted: light-dark(#715d64, #cfb8bd);
+    --line: light-dark(#dfcec3, #5e4954);
+    --accent: light-dark(#77405b, #e3adc6);
+    --on-accent: light-dark(#fffaf6, #372130);
+    --gold: light-dark(#987241, #c9a278);
+    --ok: light-dark(#2d7a5c, #8fd9b9);
+    --warn: light-dark(#8b510e, #f3bf78);
+    --danger: light-dark(#a3263e, #ff9fb1);
+  }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--ink); font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+  main { max-width: 490px; margin: auto; padding: clamp(16px, 5vw, 42px) 16px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(24px, 5vw, 32px); letter-spacing: -.035em; }
+  .intro { margin: 3px 0 17px; color: var(--muted); font-size: 13px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 9px 12px; padding: 11px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+  .controls label { display: grid; gap: 3px; font-size: 12px; }
+  .controls button { align-self: end; }
+  .popup { width: min(320px, 100%); margin: 20px auto 0; padding: 12px; display: grid; gap: 9px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 25px #44263b18; font-size: 13px; }
+  .popup header { display: flex; align-items: center; gap: 9px; }
+  .brand { flex: 1; min-width: 0; }
+  .brand strong { display: block; font: 700 15px/1.3 "Noto Serif CJK SC", "SimSun", serif; }
+  .logo { flex: 0 0 32px; display: grid; place-items: center; height: 32px; border-radius: 50%; font: 20px Georgia, serif; color: #f1d7a8; background: #5c354b; }
+  small { color: var(--muted); }
+  .gear { min-width: 34px; font-size: 17px; line-height: 1; }
+  .download { display: grid; gap: 8px; min-width: 0; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  .section-heading, .destination { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+  .section-heading span, .destination, .field-label { font-size: 11px; color: var(--muted); }
+  .configured::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+  .configured[data-ready="false"]::before { background: var(--warn); }
+  .url { display: block; min-width: 0; padding: 5px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); background: var(--soft); border-radius: 6px; font: 11px/1.55 Consolas, monospace; }
+  .fields { display: grid; grid-template-columns: minmax(0, 1fr) 74px; gap: 7px; min-width: 0; }
+  .fields label, dialog label { display: grid; gap: 3px; min-width: 0; }
+  button, input, select { min-width: 0; min-height: 32px; padding: 4px 7px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 7px; font: inherit; }
+  button { cursor: pointer; transition: transform .12s, border-color .15s, background .15s; }
+  button:not(:disabled):hover { border-color: var(--gold); }
+  button:not(:disabled):active { transform: scale(.97); }
+  :is(button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  :is(button, input, select):disabled { opacity: .55; cursor: default; }
+  button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  .submit { min-height: 35px; font-weight: 650; }
+  .submit[aria-busy="true"]::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 1px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .55s linear infinite; }
+  .feedback { margin: 0; padding: 5px 7px; color: var(--muted); background: var(--paper); border-left: 2px solid currentColor; border-radius: 4px; font-size: 12px; animation: rise .22s ease-out; }
+  .feedback:empty { display: none; }
+  .feedback[data-tone="ok"] { color: var(--ok); }
+  .feedback[data-tone="warn"] { color: var(--warn); }
+  .feedback[data-tone="danger"] { color: var(--danger); }
+  .cookies { border-top: 1px solid var(--line); padding-top: 7px; }
+  .cookies strong { display: block; font-size: 12px; }
+  .cookie-actions { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 4px; }
+  .cookie-actions button { flex: 1 0 auto; font-size: 11px; }
+  .cookie-feedback { min-width: 0; font-size: 11px; color: var(--muted); }
+  dialog { width: min(320px, calc(100% - 24px)); border: 1px solid var(--line); padding: 14px; border-radius: 12px; color: var(--ink); background: var(--paper); }
+  dialog::backdrop { background: #23192488; }
+  dialog form { display: grid; gap: 8px; }
+  dialog h2 { font-size: 16px; }
+  .dialog-actions { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(3px); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>绯月 X 下载 · 弹窗预览</h1>
+  <p class="intro">B 版 · 使用模拟链接和凭证。</p>
+  <div class="controls" aria-label="预览场景">
+    <label>当前页面<select id="page"><option value="post">X 帖子</option><option value="article">X 文章</option><option value="other">其他网页</option></select></label>
+    <label>模拟提交<select id="outcome"><option value="ok">成功</option><option value="network">连接失败</option><option value="expired">Token 失效</option></select></label>
+    <label>主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option></select></label>
+    <button id="reset" type="button">重置弹窗</button>
+  </div>
+    <article class="popup">
+      <header>
+        <span class="logo" aria-hidden="true">☾</span>
+        <div class="brand"><strong>绯月 X Cookie 助手</strong></div>
+        <button class="gear" type="button" aria-label="Token 设置" title="Token 设置">⚙</button>
+      </header>
+      <form class="download">
+        <div class="section-heading"><strong>下载当前页</strong><span class="configured"></span></div>
+        <output class="url" aria-label="当前链接"></output>
+        <div class="fields">
+          <label class="name-field"><span class="field-label">名称 · 东京时间</span><input class="name" name="name" maxlength="100" autocomplete="off"></label>
+          <label><span class="field-label">类型</span><select name="kind"><option value="video">视频</option><option value="article">文章</option></select></label>
+        </div>
+        <div class="destination"><span>派给任一终端</span></div>
+        <button class="submit primary" type="submit">提交下载</button>
+        <p class="feedback" role="status"></p>
+      </form>
+      <section class="cookies" aria-label="X 登录 Cookie">
+        <strong>X 登录 Cookie</strong>
+        <small>已检测到 X 登录 · 供绯月本机导入</small>
+        <div class="cookie-actions"><button type="button">提取并复制</button><button type="button">导出 cookies.txt</button></div>
+        <p class="cookie-feedback" role="status"></p>
+      </section>
+    </article>
+</main>
+<dialog aria-labelledby="settings-title" id="settings">
+  <form id="settings-form" autocomplete="off">
+    <h2 id="settings-title">云端 Token 设置</h2>
+    <small>预览只接受下列演示凭证。</small>
+    <label>Client ID<input id="client-id" required placeholder="demo-client"></label>
+    <label>Client Secret<input id="client-secret" required type="password" placeholder="demo-secret"></label>
+    <p class="feedback" id="settings-message" role="status"></p>
+    <div class="dialog-actions">
+      <button id="remove-token" type="button">清除演示 Token</button>
+      <button id="cancel-settings" type="button">取消</button>
+      <button class="primary" type="submit">保存</button>
+    </div>
+  </form>
+</dialog>
+<script>
+  const scenarios = {
+    post: 'https://x.com/example/status/1850001122334455667',
+    article: 'https://x.com/i/article/1850001122334455777',
+    other: 'https://example.com/',
+  };
+  const select = id => document.getElementById(id);
+  const currentPage = select('page');
+  const settings = select('settings');
+  const stamp = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  const formatName = () => stamp.format(new Date()).replace(' ', '_').replaceAll(':', '');
+  let tokenReady = true;
+
+  function openSettings() {
+    select('client-id').value = tokenReady ? 'demo-client' : '';
+    select('client-secret').value = tokenReady ? 'demo-secret' : '';
+    select('settings-message').textContent = '';
+    settings.showModal();
+  }
+
+  function mountPopup() {
+    const popup = document.querySelector('.popup');
+    const form = popup.querySelector('form');
+    const name = form.elements.namedItem('name');
+    const kind = form.elements.namedItem('kind');
+    const video = form.querySelector('[value="video"]');
+    const url = form.querySelector('.url');
+    const configured = form.querySelector('.configured');
+    const button = form.querySelector('.submit');
+    const message = form.querySelector('.feedback');
+    let waiting = false;
+    let submitted = false;
+    let timer;
+
+    function feedback(text = '', tone = '') {
+      message.textContent = text;
+      message.dataset.tone = tone;
+    }
+
+    function update() {
+      const page = currentPage.value;
+      const valid = page !== 'other';
+      if (tokenReady && message.textContent.startsWith('Token 已失效')) feedback();
+      configured.dataset.ready = tokenReady;
+      configured.textContent = tokenReady ? 'Token 已配置' : '待配置 Token';
+      url.value = url.title = scenarios[page];
+      name.disabled = !valid || waiting;
+      kind.disabled = !valid || waiting;
+      video.disabled = !valid || waiting || page === 'article';
+      button.disabled = !valid || waiting || submitted;
+      button.setAttribute('aria-busy', String(waiting));
+      button.textContent = waiting ? '提交中…' : submitted ? '已提交' : !tokenReady ? '配置 Token'
+        : message.dataset.tone === 'danger' ? '重试提交' : '提交下载';
+    }
+
+    function reset() {
+      clearTimeout(timer);
+      waiting = submitted = false;
+      kind.value = currentPage.value === 'article' ? 'article' : 'video';
+      name.value = formatName();
+      feedback(currentPage.value === 'other' ? '请打开 X 帖子或文章页面。' : '', 'warn');
+      update();
+    }
+
+    form.addEventListener('input', () => {
+      submitted = false;
+      feedback();
+      update();
+    });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (button.disabled) return;
+      if (!tokenReady) {
+        openSettings();
+        return;
+      }
+      const outcome = select('outcome').value;
+      const chosenKind = kind.value === 'article' ? '文章' : '视频';
+      waiting = true;
+      feedback();
+      update();
+      timer = setTimeout(() => {
+        waiting = false;
+        if (outcome === 'expired') {
+          tokenReady = false;
+          feedback('Token 已失效，请重新配置。', 'warn');
+        } else if (outcome === 'network') {
+          feedback('连接失败，请重试。', 'danger');
+        } else {
+          submitted = true;
+          feedback(`${chosenKind}任务已提交，等待终端领取。`, 'ok');
+        }
+        update();
+      }, 550);
+    });
+    popup.querySelector('.gear').addEventListener('click', openSettings);
+    popup.querySelector('.cookie-actions').addEventListener('click', event => {
+      if (event.target.matches('button')) popup.querySelector('.cookie-feedback').textContent = '演示已完成，实际 Cookie 未读取。';
+    });
+    reset();
+    return {reset, update};
+  }
+
+  const popup = mountPopup();
+  select('reset').addEventListener('click', popup.reset);
+  currentPage.addEventListener('change', popup.reset);
+  select('theme').addEventListener('change', event => { document.documentElement.dataset.theme = event.target.value; });
+  select('cancel-settings').addEventListener('click', () => settings.close());
+  select('remove-token').addEventListener('click', () => {
+    tokenReady = false;
+    popup.update();
+    settings.close();
+  });
+  select('settings-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (select('client-id').value !== 'demo-client' || select('client-secret').value !== 'demo-secret') {
+      select('settings-message').textContent = '请使用演示 Client ID 和 Client Secret。';
+      return;
+    }
+    tokenReady = true;
+    popup.update();
+    settings.close();
+  });
+</script>
+</body>
+</html>

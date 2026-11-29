@@ -28,7 +28,8 @@ export async function taskWorkspaceList(request, DB, ownerId) {
   const {results} = await DB.prepare(`SELECT t.task_id,t.type,l.name,l.executor,t.status,t.created_at,
     n.chain_id,c.name AS chain_name,c.stopped_at IS NOT NULL AS chain_stopped,
     CASE WHEN t.dispatch_all=1 AND t.target_device_id IS NULL THEN 'all' ELSE t.target_device_id END AS target_device_id,
-    COALESCE(d.alias,d.computer_name,d.device_id) AS device_name
+    COALESCE(d.alias,d.computer_name,d.device_id) AS device_name,
+    CASE WHEN t.type='pc.x.download' THEN json_extract(t.params_json,'$.name') END AS custom_name
     ${fromTasks} WHERE ${owned} AND t.chain_node_id IS NULL AND (${status === 'ACTIVE' ? activeTask : '? IS NULL OR t.status=?'})
       AND (? IS NULL OR (t.created_at,t.task_id)<(?,?))
     ORDER BY t.created_at DESC,t.task_id DESC LIMIT ?`).bind(ownerId,

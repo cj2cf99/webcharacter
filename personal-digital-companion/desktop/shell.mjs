@@ -112,6 +112,7 @@ export async function startDesktop(electron,options={}){
     onAutomaticProgress:value=>{taskThought=value;syncActivity();},
     openImage:job=>screenQuestion.openImage(job),
     generateImage:memory?.archiveImageTask&&await hasLocalImageBackend(root)?(prompt,id)=>screenQuestion.generateServerImage(prompt,id):undefined,
+    enqueueXDownload:input=>xVideo.core.enqueue(input),
     // 正式工作（docs/FORMAL_WORK_QUEUE.md）：有名额就接，不等空闲；执行前等正在执行的登记批次，并让闲时工作暂停。
     desktopBusy:()=>quitPending,hasRoom:()=>formalRoom(),registrationMayStart:()=>!transcription?.active,
     beforeExecute:async()=>{while((privateChat?.active||localPool?.active||transcription?.busy)&&!quitPending)await delay(500);interruptMemory();}});

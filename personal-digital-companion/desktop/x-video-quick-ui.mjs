@@ -13,7 +13,7 @@ function setKind(next){
   for(const btn of document.querySelectorAll('[data-kind]'))btn.setAttribute('aria-pressed',String(btn.dataset.kind===kind));
   $('#repliesWrap').hidden=kind!=='article';
   $('#urlLabel').textContent=kind==='article'?'X 文章 / 帖子链接':'X 视频链接';
-  $('#nameHint').textContent=kind==='article'?'选填，留空自动用文章标题或东京时间':'选填，留空按东京时间命名';
+  $('#nameHint').textContent=kind==='article'?'选填，名称后自动加时间；留空用文章标题':'选填，名称后自动加时间';
   submit.textContent=kind==='article'?'📄 归档文章':'⬇ 开始下载';
   resetOverwrite();
   if(lastData)paintBanner(lastData);

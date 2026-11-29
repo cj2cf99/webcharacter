@@ -6,3 +6,4 @@ export const pcRegistrations=Object.freeze({
 });
 export const isPcRegistration=type=>Object.hasOwn(pcRegistrations,type);
 export const PC_IMAGE_GENERATE='pc.image.generate';
+export const PC_X_DOWNLOAD='pc.x.download';

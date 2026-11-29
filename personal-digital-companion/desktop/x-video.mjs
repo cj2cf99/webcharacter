@@ -1,5 +1,5 @@
 // X 视频与长文下载核心（纯 Node）：队列、yt-dlp 进程、文章归档、超时、catalog.json 同步、更新门禁与 Cookie。
-// 设计见 docs/X_VIDEO_DOWNLOAD_DESIGN.md；界面和将来的云端任务共用 enqueue()。
+// 设计见 docs/X_VIDEO_DOWNLOAD_DESIGN.md；界面和云端任务共用 enqueue()。
 import {spawn as nodeSpawn,execFileSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {copyFileSync,existsSync,mkdirSync,readdirSync,readFileSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
@@ -7,7 +7,7 @@ import {readFile} from 'node:fs/promises';
 import {extname,join,parse,resolve} from 'node:path';
 import {tokyoDay} from './conversation-history.mjs';
 import {ARTICLE_LIMIT_MS,DEFAULT_REPLIES,formatJstIso,normalizeImageUrl,parseArticleFrontmatter,
-  renderArticleMarkdown,resolveTcoLinks,validateReplies} from './x-article.mjs';
+  renderArticleHtml,renderArticleMarkdown,resolveTcoLinks,validateReplies} from './x-article.mjs';
 
 export const MAX_RUNNING=3;
 export const MAX_ARTICLE_RUNNING=1;
@@ -41,6 +41,11 @@ export function parseXUrl(raw,{allowArticle=false}={}){
 const jstStamp=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',
   hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(at);
 export const defaultName=at=>jstStamp(at).replace(' ','_').replaceAll(':','');
+// 提交的名称后面带上时间；总长仍在 100 字内，建目录时不会截掉时间。
+export function stampedName(raw,at){
+  const name=sanitizeName(raw),stamp=defaultName(at);
+  return name&&sanitizeName([...name].slice(0,99-stamp.length).join(''))+'_'+stamp;
+}
 
 export function sanitizeName(raw){
   let name=String(raw??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/[\\/:*?"<>|]/g,'_').replace(/\s+/g,' ').trim();
@@ -102,6 +107,9 @@ export function killTree(pid,{sync=false,spawn=nodeSpawn}={}){
 
 const ENGINE_HELP='未找到 yt-dlp.exe。请从 yt-dlp 官方发布页下载，在 .local-tools.json 写入 "ytDlp": "完整路径"（或设置环境变量 COMPANION_YTDLP）。';
 const IMAGE_EXTS=new Set(['.jpg','.jpeg','.png','.webp','.gif']);
+// 下载引擎无法从帖子选择可下载视频时的常见提示。
+const NO_VIDEO=/No video could be found|No video formats found|No suitable extractor found|Requested format is not available/i;
+const AUTO_NAME=/^\d{4}-\d{2}-\d{2}_\d{6}$/;
 
 export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeStorage,notify=()=>{},onChange=()=>{},openPath,showItem,
   fetchArticle,spawn=nodeSpawn,kill=killTree,fetcher=fetch,now=Date.now,runLimit=RUN_LIMIT_MS,articleLimit=ARTICLE_LIMIT_MS}){
@@ -132,6 +140,9 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
   if(!loadError)state.lastRoot=downloadRoot;
   // 上次退出或异常中断的任务一律停在断点，由用户决定继续。
   for(const task of state.tasks)if(task.state==='running'||task.state==='queued')Object.assign(task,{state:'paused',reason:'exit'});
+  // 云端任务提交人不在电脑前：因退出而暂停的启动后直接续下。
+  const restored=state.tasks.filter(task=>task.source==='cloud'&&task.reason==='exit');
+  for(const task of restored)Object.assign(task,{state:'queued',reason:''});
   for(const file of readdirSync(dataDir))if(file.startsWith('.tmp-cookie-'))rmSync(join(dataDir,file),{force:true});
 
   function writeCatalog(){
@@ -243,7 +254,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
             archivedRow.archivedAt=null;archivedRow.dir=info.dirName;delete archivedRow.archivedDir;
             changed=true;
           }else if(!archivedRow){
-            const mediaFiles=readdirSync(info.fullDir).filter(f=>f!=='article.md'&&!f.startsWith('.'));
+            const mediaFiles=readdirSync(info.fullDir).filter(f=>f!=='article.md'&&f!=='article.html'&&!f.startsWith('.'));
             const files=['article.md',...mediaFiles].map(name=>({name,duration:0}));
             const savedAtMs=Date.parse(info.fm.saved_at)||now();
             state.library.unshift({
@@ -388,7 +399,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
   }
 
   // ---- 提交与队列 ----
-  async function enqueue({url,name,source='ui',decision,kind='video',replies=DEFAULT_REPLIES,overwrite=false}={}){
+  async function enqueue({url,name,source='ui',decision,kind='video',replies=DEFAULT_REPLIES,overwrite=false,preserveTimeName=false}={}){
     if(loadError)throw Error(loadError);
     if(kind!=='video'&&kind!=='article')throw Error('未知的下载类型');
     const isArticle=kind==='article';
@@ -397,8 +408,12 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     if(!parsed)return {status:'invalid',message:isArticle
       ?'请输入 x.com 或 twitter.com 的帖子/文章链接（…/status/数字 或 …/article/数字）。'
       :'请输入 x.com 或 twitter.com 的帖子链接（…/status/数字）。'};
-    if(!isArticle&&!tools().ytDlp)throw Error(ENGINE_HELP);
-    ensureDisk();
+    const cloud=source==='cloud';
+    // 云端任务只管入队：缺引擎或磁盘时留在本机队列，管理界面已有提示。
+    if(!cloud){
+      if(!isArticle&&!tools().ytDlp)throw Error(ENGINE_HELP);
+      ensureDisk();
+    }
     if(!catalogReady)syncCatalog();
     const active=()=>state.tasks.find(task=>(task.kind??'video')===kind&&parseXUrl(task.url,{allowArticle:isArticle})?.id===parsed.id);
     const duplicate=task=>({status:'duplicate',message:'该链接已在队列中（'+task.name+'），不重复占用通道。'});
@@ -423,27 +438,32 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     if(existing&&existing.state!=='failed')return duplicate(existing);
 
     const downloaded=!isArticle&&state.library.some(item=>(item.kind??'video')==='video'&&parseXUrl(item.url)?.id===parsed.id);
-    const waiting=ask&&source!=='ui';
-    let task=existing,status='queued';
-    const cleanName=sanitizeName(name);
+    const previousTasks=state.tasks;
+    let task=cloud&&existing?{...existing}:existing,status='queued';
+    const cleanName=preserveTimeName&&AUTO_NAME.test(name)?name:stampedName(name,now());
     if(task){
       status='retried';
-      Object.assign(task,{state:waiting?'confirm':'queued',error:'',reason:'',enqueuedAt:now(),
+      Object.assign(task,{state:'queued',error:'',reason:'',enqueuedAt:now(),...(cloud&&{source}),
         ...(isArticle&&{replies:repliesLimit,replaceId}),
         ...(cleanName&&{name:cleanName})});
     }else{
       task={id:now().toString(36)+'-'+randomBytes(4).toString('hex'),kind,
         ...(isArticle&&{statusId:parsed.id,replies:repliesLimit,replaceId}),
         url:parsed.url,name:cleanName||(isArticle?'帖子 '+parsed.id:defaultName(now())),
-        state:waiting?'confirm':'queued',low:false,reason:'',error:'',progress:0,enqueuedAt:now(),attempts:0,source};
-      state.tasks.push(task);
+        state:'queued',low:false,reason:'',error:'',progress:0,enqueuedAt:now(),attempts:0,source};
+      if(!cloud)state.tasks.push(task);
     }
-    if(waiting)alert(task,'下载待确认更新','发现 yt-dlp 新版本 '+state.check.latest+'，请在队列中选择更新或直接下载。');
+    if(cloud){
+      state.tasks=existing?previousTasks.map(item=>item===existing?task:item):[...previousTasks,task];
+      try{save();}catch(error){state.tasks=previousTasks;throw error;}
+    }
+    // 云端任务不等确认：用当前版本开始，同一新版本提醒一次；更新仍须用户同意。
+    if(cloud&&ask)notify({kind:'x-download-alert',targetId:'engine-'+state.check.latest,title:'发现 yt-dlp 新版本 '+state.check.latest,
+      body:'云端下载继续使用当前版本。需要更新请在「X视频管理」点检查更新并同意。'});
     if(!isArticle&&decision==='apply'&&needsDecision())decideUpdate('apply');
     else if(!isArticle&&decision==='skip'&&needsDecision())decideUpdate('skip');
-    else{commit();pump();}
-    const message=waiting?'已登记，等待确认是否更新引擎：'+task.name
-      :status==='retried'?'已重试上次失败的任务：'+task.name
+    else{if(cloud)emit();else commit();pump();}
+    const message=status==='retried'?'已重试上次失败的任务：'+task.name
       :updateRequested?'已登记，引擎更新完成后开始：'+task.name
       :isArticle?(replaceId?'已开始更新重抓文章：':'已交给绯月抓取文章：')+task.name
       :(downloaded?'这条链接下载过，将另存一份：':'已交给绯月下载：')+task.name;
@@ -544,7 +564,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     catch{throw Error('登录 Cookie 无法解密，请在 X视频管理中重新导入或清空。');}
   }
 
-  async function runYtDlpToDir(task,run,targetUrl,dir,{pattern='part-%(playlist_index|1)s.%(ext)s',trackProgress=true,limitMs=runLimit}={}){
+  async function runYtDlpToDir(task,run,targetUrl,dir,{pattern='part-%(playlist_index|1)s.%(ext)s',trackProgress=true,limitMs=runLimit,videoOnly=false,extra=[]}={}){
     const {ytDlp,ffmpeg}=tools();
     if(!ytDlp)throw Error(ENGINE_HELP);
     const temp=join(dir,'.tmp');
@@ -553,13 +573,14 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
       '--no-mtime','--no-cache-dir','--socket-timeout','30','--progress-template',PROGRESS,'--progress-template',POSTPROCESS,'--print',DONE,
       '-P',dir,'-o',pattern,'--merge-output-format','mp4'];
     if(ffmpeg)args.push('--ffmpeg-location',ffmpeg);
+    if(videoOnly)args.push('--format',ffmpeg?'bv*+ba/bv*':'bv*[acodec!=none]/bv*');
     const cookieText=readDecryptedCookie();
     if(cookieText&&!run.cookie){
       run.cookie=join(dataDir,'.tmp-cookie-'+task.id+'.txt');
       writeFileSync(run.cookie,cookieText,{mode:0o600});
     }
     if(run.cookie)args.push('--cookies',run.cookie);
-    args.push('--',targetUrl);
+    args.push(...extra,'--',targetUrl);
     if(run.stop)return [];
     run.files.clear();run.streams.clear();run.errors=[];
     await new Promise((done,reject)=>{
@@ -596,7 +617,9 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
 
   async function execute(task,run){
     ensureDisk();
-    await runYtDlpToDir(task,run,task.url,taskDir(task.id));
+    const cloud=task.source==='cloud';
+    // 云端视频只走 X 提取器，失败时保留原视频任务并使用现有失败提醒。
+    await runYtDlpToDir(task,run,task.url,taskDir(task.id),{videoOnly:true,extra:cloud?['--use-extractors','twitter.*']:[]});
     if(run.stop||closed)return;
     await finalize(task,run);
   }
@@ -608,6 +631,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     removeDir(task.id);
     mkdirSync(dir,{recursive:true});
     const cookieText=readDecryptedCookie();
+    if(task.source==='cloud'&&!cookieText)throw Error('长文归档需先在「X视频管理 → 🍪」导入 X 登录 Cookie。');
     if(articleLimit>0)run.timer=setTimeout(()=>timeout(task,run),articleLimit);
     let scraped;
     try{
@@ -653,7 +677,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
             writeFileSync(join(dir,fileName),buf);
             if(!firstImageFile)firstImageFile=join(dir,fileName);
             savedMedia.push(fileName);
-            local.push({type:'image',file:fileName,rel:'./'+fileName});
+            local.push({type:'image',file:fileName,url:item.url,alt:item.alt});
           }catch(error){
             failedMedia.push({url:norm,error:error.message});
           }
@@ -672,7 +696,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
               renameSync(v.path,join(dir,fileName));
               if(!firstVideoFile)firstVideoFile=join(dir,fileName);
               savedMedia.push(fileName);
-              local.push({type:'video',file:fileName,rel:'./'+fileName,duration:v.duration||0});
+              local.push({type:'video',file:fileName,url:item.url});
             }
           }catch(error){
             try{for(const f of readdirSync(dir))if(f.startsWith(`v-${mediaSeq+1}-`))rmSync(join(dir,f),{force:true});}catch{}
@@ -699,15 +723,16 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     const stemRaw=task.name&&task.name!=='帖子 '+task.statusId?task.name:sanitizeName(scraped.title)||defaultName(now());
     const savedIso=formatJstIso(now());
     const pubIso=formatJstIso(scraped.publishedAt)||scraped.publishedAt||'';
-    const md=renderArticleMarkdown({
+    const doc={
       id:task.statusId,type:scraped.type||'tweet',title:scraped.title||stemRaw,
       author:scraped.author||'',url:scraped.url||task.url,publishedAt:pubIso,savedAt:savedIso,
       repliesLimit:task.replies??DEFAULT_REPLIES,repliesCollected:replies.length,
-      media:savedMedia,failedMedia,text:mainText,localMedia:mainLocal,
+      media:savedMedia,failedMedia,text:mainText,body:scraped.body,localMedia:mainLocal,
       quote:scraped.quote?{...scraped.quote,text:quoteText,localMedia:quoteLocal}:null,
       replies
-    });
-    writeFileSync(join(dir,'article.md'),md,'utf8');
+    };
+    writeFileSync(join(dir,'article.md'),renderArticleMarkdown(doc),'utf8');
+    writeFileSync(join(dir,'article.html'),renderArticleHtml(doc),'utf8');
 
     task.progress=90;run.stage='生成封面与落盘';emitSoon();
     const thumb=task.id+'.jpg';
@@ -760,13 +785,13 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     const replySummary=reqReplies>0&&replies.length<reqReplies?`要求 ${reqReplies} 条，实得 ${replies.length} 条回复`:`${replies.length} 条回复`;
     notify({kind:'x-download',targetId:finalId,
       title:(failedMedia.length?'X文章归档完成（部分媒体失败）· ':'X文章归档完成 · ')+stemRaw,
-      body:`已保存 article.md（${replySummary}，${savedMedia.length} 个媒体`+(failedMedia.length?`，${failedMedia.length} 个媒体失败`:'')+`）到 ${join(downloadRoot,destDirName)}`});
+      body:`已保存 HTML 阅读版和 Markdown 正文（${replySummary}，${savedMedia.length} 个媒体`+(failedMedia.length?`，${failedMedia.length} 个媒体失败`:'')+`）到 ${join(downloadRoot,destDirName)}`});
   }
 
   function explain(line){
     const text=line.replace(/^ERROR:\s*(\[[^\]]+\]\s*)?(\d+:\s*)?/,'').replace(/;\s*please report this issue.*$/i,'').slice(0,300);
-    if(/No video could be found/i.test(text))return '这条帖子里没有取到视频。敏感或受限内容请先导入登录 Cookie。';
     if(/authenticat|log ?in|NSFW|cookies|protected|not authorized/i.test(text))return '需要登录才能下载，请导入或更新登录 Cookie。原始信息：'+text;
+    if(NO_VIDEO.test(text))return '未识别到可下载的视频。若此帖需要登录，请导入或更新 X 登录 Cookie 后重试。';
     return text;
   }
 
@@ -929,7 +954,8 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     if(item.kind==='article'){
       const mdPath=itemPath(item,'article.md');
       if(!mdPath||!existsSync(mdPath))return {ok:false,message:'文章文件不存在（可能已被手工移走）：'+(mdPath||item.dir)};
-      const error=await openPath(mdPath);
+      const htmlPath=itemPath(item,'article.html');
+      const error=await openPath(htmlPath&&existsSync(htmlPath)?htmlPath:mdPath);
       return error?{ok:false,message:'文章没能打开：'+error}:{ok:true,message:'已打开文章：'+item.name};
     }
     const file=item.files[index];
@@ -938,6 +964,15 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     if(!path||!existsSync(path))return {ok:false,message:'文件不存在（可能已被手工移走）：'+(path||file.name)};
     const error=await openPath(path);
     return error?{ok:false,message:'播放器没能打开：'+error}:{ok:true,message:'已交给默认播放器：'+file.name};
+  }
+  function referencePaths(id){
+    const item=entry(id);
+    if(!item.archivedAt&&missing(item))syncCatalog();
+    if(item.archivedAt)throw Error('已归档至 '+archiveDir);
+    const names=item.kind==='article'?['article.md']:item.files.map(file=>file.name);
+    const paths=names.map(name=>itemPath(item,name)).filter(path=>path&&existsSync(path)).map(path=>resolve(path));
+    if(!paths.length)throw Error('本地文件已缺失，无法复制地址。');
+    return paths;
   }
   function reveal(id){
     const item=entry(id);
@@ -1057,5 +1092,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
   }
   syncCatalog();
   save();
-  return {enqueue,kick:pump,gate,taskAction,decideUpdate,checkVersion,syncCatalog,library,thumbnail,play,reveal,archive,card,importCookies,clearCookies,snapshot,close,archiveDir};
+  // 续下前照常做当天的版本检查。
+  if(restored.length)queueMicrotask(()=>void ensureVersionChecked().catch(()=>{}).finally(pump));
+  return {enqueue,kick:pump,gate,taskAction,decideUpdate,checkVersion,syncCatalog,library,thumbnail,play,referencePaths,reveal,archive,card,importCookies,clearCookies,snapshot,close,archiveDir};
 }

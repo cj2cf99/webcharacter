@@ -61,7 +61,9 @@ function world({ytDlp=true,articleLimit,fetchArticleImpl}={}){
       publishedAt:'2026-11-28T03:00:00.000Z',
       text:'正文第一段，见 https://t.co/abc',
       links:{},
-      media:[{type:'image',url:'https://pbs.twimg.com/media/Abc123?format=jpg&name=small'}],
+      media:[{type:'image',url:'https://pbs.twimg.com/media/Abc123?format=jpg&name=small',alt:'图一'}],
+      body:[{tag:'p',children:['正文第一段']},{media:'https://pbs.twimg.com/media/Abc123?format=jpg&name=small'},
+        {tag:'h2',children:['后续小标题']},{tag:'a',href:'javascript:alert(1)',children:['仅保留文字']}],
       quote:{author:'@quoted',text:'引用内容',url:'https://x.com/quoted/status/999',media:[]},
       replies:[{author:'@r1',publishedAt:'2026-11-28T03:05:00Z',text:'回复1',links:{},media:[],quote:null}]
     };
@@ -120,10 +122,15 @@ test('纯图文文章不强依赖 yt-dlp；内嵌视频复用底层下载不生�
   assert.ok(existsSync(join(w.root,item.dir,'01.jpg')));
   const md=readFileSync(join(w.root,item.dir,'article.md'),'utf8');
   assert.ok(md.includes('https://example.com/real-article'));
-  assert.ok(md.includes('![配图](./01.jpg)'));
+  assert.doesNotMatch(md,/!\[配图\]|\.\/01\.jpg/);
   assert.ok(md.includes('> 引用 @quoted'));
+  const html=readFileSync(join(w.root,item.dir,'article.html'),'utf8');
+  assert.match(html,/<p>正文第一段<\/p><img src="\.\/01\.jpg" alt="图一"[^>]*><h2>后续小标题<\/h2>仅保留文字/);
+  assert.match(html,/<aside>.*引用 · @quoted/);
+  assert.doesNotMatch(html,/javascript:|pbs\.twimg\.com/);
   assert.equal(await w.core.play(item.id).then(x=>x.ok),true);
-  assert.ok(w.state.opened[0].endsWith('article.md'));
+  assert.ok(w.state.opened[0].endsWith('article.html'));
+  assert.deepEqual(w.core.referencePaths(item.id),[join(w.root,item.dir,'article.md')]);
   assert.equal(w.core.reveal(item.id).ok,true);
   w.clean();
 
@@ -145,6 +152,9 @@ test('纯图文文章不强依赖 yt-dlp；内嵌视频复用底层下载不生�
   assert.equal(lib.total,1);
   assert.equal(lib.items[0].failedMediaCount,1);
   assert.ok(existsSync(join(w2.root,lib.items[0].dir,'01.mp4')));
+  const mixedHtml=readFileSync(join(w2.root,lib.items[0].dir,'article.html'),'utf8');
+  assert.match(mixedHtml,/<video src="\.\/01\.mp4" controls/);
+  assert.match(mixedHtml,/未保存的媒体/);
   assert.equal(w2.state.notices.filter(n=>n.kind==='x-download').length,1,'只发一条完成提醒');
   w2.clean();
 });
@@ -217,6 +227,7 @@ test('catalog.json 跨目录搬迁自动同步、改名自愈、手工拖入 arc
   const renamed=movedCore.library({});
   assert.equal(renamed.items[0].dir,'手工改名_30001');
   assert.equal((await movedCore.play(renamed.items[0].id)).ok,true);
+  assert.deepEqual(movedCore.referencePaths(renamed.items[0].id),[join(movedRoot,'手工改名_30001','article.md')]);
 
   // 3. 模拟用户手工拷入一篇新文章目录（catalog.json 中尚未记录）
   const extraDir=join(movedRoot,'外部拷入_40004');
@@ -230,6 +241,8 @@ test('catalog.json 跨目录搬迁自动同步、改名自愈、手工拖入 arc
   assert.equal(withExtra.total,2);
   const extraItem=withExtra.items.find(i=>i.dir==='外部拷入_40004');
   assert.ok(extraItem.files.some(f=>f.name==='article.md'),'外部拷入文章 files 包含 article.md');
+  assert.equal((await movedCore.play(extraItem.id)).ok,true,'旧文章可继续打开');
+  assert.ok(w.state.opened.at(-1).endsWith('article.md'));
 
   // catalog.json 只在成品变动时更新：仅提交排队状态变更不重写 catalog.json
   const beforeCatalog=readFileSync(join(movedRoot,'catalog.json'),'utf8');
@@ -287,7 +300,7 @@ test('文章媒体阶段受整体 3 分钟超时覆盖；覆盖重抓失败自�
 
   // 覆盖重抓（含清理上次残留暂存目录）：先正常重抓成功，旧目录不残留
   await w2.core.enqueue({url:'https://x.com/ok/status/55002',kind:'article',name:'更新后版本',overwrite:true});
-  await until(()=>w2.core.library({}).items.some(i=>i.name==='更新后版本'),'覆盖完成');
+  await until(()=>w2.core.library({}).items.some(i=>i.name==='更新后版本_2026-11-28_210000'),'覆盖完成');
   assert.equal(w2.core.library({}).items[0].dir,firstDir);
   w2.clean();
 
@@ -375,7 +388,7 @@ test('复审防回归：重抓旧版进 archive 保留、损坏索引保护、�
   assert.match(w6.state.notices.at(-1).body,/要求 3 条，实得 0 条回复/,'G2 回复不足提醒注明要求数与实得数');
   await w6.core.enqueue({url:'https://x.com/ok/status/70003',kind:'article',overwrite:true});
   await until(()=>w6.core.snapshot().tasks.some(t=>t.state==='failed'),'G1 空内容报错失败');
-  assert.equal(w6.core.library({}).items[0].name,'完好原文','G1 失败不覆盖旧归档');
+  assert.equal(w6.core.library({}).items[0].name,'完好原文_2026-11-28_210000','G1 失败不覆盖旧归档');
   w6.clean();
 
   const w7=world();mkdirSync(w7.root,{recursive:true});

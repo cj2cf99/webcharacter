@@ -7,9 +7,35 @@
 
 回归时清空 `bandao_api_key`、`gemini_aoxing_API_KEY`、`DEEPSEEK_API_KEY` 和 `FEIYUE_AGY_PATH`，使用测试桩覆盖推理路径。
 
-## X 视频与长文归档（2026-11-28 JST · 开发自审中，未部署）
+## X 插件一键提交（2026-11-29 JST · 开发完成）
 
-按[需求](X_VIDEO_DOWNLOAD_REQUIREMENTS.md)与[设计](X_VIDEO_DOWNLOAD_DESIGN.md)开发。核心 `desktop/x-video.mjs`（纯 Node，界面和将来的云端任务共用 `enqueue()`）与 `desktop/x-article.mjs`（Electron 隐藏窗 + 独立临时会话，复用加密 Cookie），宿主与双窗 `desktop/x-video*`，提醒卡片在本地复盘，Chrome 插件在 `G:/selftool/extratools/x-cookie-helper/`。注意点：
+B 版已写入 `G:/selftool/extratools/x-cookie-helper`，源码版本 1.1.0。扩展读取当前 X 链接、预填东京时间名称、允许显式选视频或文章，并用本机保存的 subscriptions-api 现有 Access Service Token 提交云端任务，固定派给任一终端。相同提交号可重试，绯月侧兼容旧网页任务并按显式类型分流。[Token 复用复核](reviews/X_PLUGIN_TOKEN_REUSE_REVIEW_2026-11-29.md)
+
+实际隔离 Chrome、API Worker 候选、桌面专项 72 项和桌面壳均已通过。云端接入及 Token 配置、正式桌面安装和真实帖子验收待发布阶段。[设计与接线](X_PLUGIN_CLOUD_DESIGN.md) · [开发复核](reviews/X_PLUGIN_IMPLEMENTATION_REVIEW_2026-11-29.md)
+
+随后自审修正云端队列写盘失败时的内存回滚、Token 保存期间的设置操作，并明确正式验收前核对可领取终端版本。桌面专项 73 项和回环 HTTP 验证通过，真实 Access 和受限帖分类待验收。[自审报告](reviews/X_PLUGIN_SELF_REVIEW_2026-11-29.md)
+
+按用户最新决定，视频模式只接受含视频流的格式。取不到视频时保留任务及失败提醒，导入或更新 Cookie 后可重试原视频。[规则修订复核](reviews/X_VIDEO_ONLY_REVIEW_2026-11-29.md)
+
+## 云端 X 视频下载（2026-11-29 JST · 来源项目验证通过）
+
+网页「单条任务 → X视频下载」只填名称（选填）、URL（必填）和目标设备（默认任一电脑），用现有提交号创建 `pc.x.download`。电脑按任务轮询（默认 15 分钟）领取：`/status/` 进视频队列，`/article/` 进文章归档。要点见[需求](X_VIDEO_DOWNLOAD_REQUIREMENTS.md) R25、R26 与[设计](X_VIDEO_DOWNLOAD_DESIGN.md)「云端下发」。
+- X 任务领取后直接执行，不排逐个执行队列、不等登记批次；云端回执只表示本机已接取，网页显示「已接取」，下载进度、失败与成品在本机「X视频管理」查看。
+- 填写的名称在本机保存时后接东京时间（`stampedName()`，总长 100 字内）；单条任务列表显示原填名称。
+- 云端任务遇到 yt-dlp 新版本时用当前版本开始并提醒一次；缺引擎或磁盘时留在本机队列；因绯月退出而暂停的云端任务启动后自动续下。
+- 原帖未识别到可下载视频时保留视频失败任务，发提醒并可重试。云端视频限制 `--use-extractors "twitter.*"`，不跟随帖内站外链接。四种无视频或格式不可用输出用离线替身复验，通过本机 yt-dlp 模拟验证纯音频拒绝。
+- **本次接入只逐文件应用，不运行整套 `tools/sync-release-sources.mjs`。** 2026-11-29 在隔离副本实跑，它还会改动 API Worker 4 个、主站 3 个无关文件，其中 `agent/tasks/actions.mjs` 会丢掉线上生图完成处理（来源仓这部分落后）。主站 dry-run 另需本机被 Git 忽略的 `public/worldandcity/geo/`。
+- 接入需要主站三个网页文件、API Worker `G:/selftool/informationManage/api-worker` 内置的 `agent/tasks/workspace.mjs`、任务种子和本机安装版；清单、遗留与本次精简见[自审报告（三）](reviews/X_CLOUD_DOWNLOAD_SELF_REVIEW_2026-11-29_3.md)。历次复审记录在 `reviews/X_CLOUD_DOWNLOAD_*`。主站接入、云端种子和 Windows 正式安装待确认。
+
+本地文章归档新增 `article.html` 阅读版。正文内图片按原顺序显示，视频引用本地文件，`article.md` 保留文字和索引。管理与提醒优先打开阅读版。65 项专项测试与隔离 Electron 图文阅读检查通过。 [HTML 归档复核](reviews/X_ARTICLE_HTML_REVIEW_2026-11-29.md)
+
+成品卡可「复制地址」，文章复制 `article.md` 的绝对路径，视频按段顺序复制现存文件路径，每行一条。40 项专项和隔离 Electron 点击巡检通过。 [地址复制复核](reviews/X_ARTICLE_HTML_REVIEW_2026-11-29.md#成品地址复制)
+
+2026-11-29 15:49 JST，HTML 阅读版与复制地址已安装到 Windows 正式版。正式基线候选通过隔离验证，安装后新实例及 8 个文件摘要已回读。花园登记待确认，真实 X 样本和旧文章重抓待实机验收。 [正式版回执](../RELEASE_REVIEW.md#2026-11-29-绯月文章-html-阅读版与复制地址)
+
+## X 视频与长文归档（2026-11-28 JST · 开发时记录）
+
+按[需求](X_VIDEO_DOWNLOAD_REQUIREMENTS.md)与[设计](X_VIDEO_DOWNLOAD_DESIGN.md)开发。核心 `desktop/x-video.mjs`（纯 Node，桌面界面与云端任务共用 `enqueue()`）与 `desktop/x-article.mjs`（Electron 隐藏窗 + 独立临时会话，复用加密 Cookie），宿主与双窗 `desktop/x-video*`，提醒卡片在本地复盘，Chrome 插件在 `G:/selftool/extratools/x-cookie-helper/`。注意点：
 
 - yt-dlp 单文件版强制结束后会遗留解包目录，子进程的 `TEMP`/`TMP` 指到任务目录内一并清理。
 - 同一任务的旧进程未退出前不重启；引擎更新要等全部在途下载/抓取任务结束；视频最多 3 路并行，文章最多 1 路（共用 3 槽）。

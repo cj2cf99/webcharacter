@@ -1,0 +1,50 @@
+diff --git a/src/index.js b/src/index.js
+index 111fe58..c1db81f 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -2,6 +2,7 @@ import { automationRecords, AutomationError } from './automation-records.js';
+ import { readHeatmapMonth, MarketReadError } from './market-read.js';
+ import { readSinDie } from './sin-die.js';
+ import {handleCompanion, isCompanionPath} from './companion/agent/host/subscriptions.mjs';
++import {isXDownloadClient, isXDownloadRoute} from './companion/agent/host/x-download-access.mjs';
+ import {handleStudyDesktop, isStudyDesktopPath} from './companion/study.mjs';
+ 
+ const PREFIX = "/api/v1";
+@@ -93,6 +94,9 @@ async function handleRequest(request, env, ctx, trustedOwner = null) {
+     const cors = corsHeaders(request, env);
+     const method = request.method.toUpperCase();
+ 
++    if (isXDownloadClient(request) && !isXDownloadRoute(request)) {
++      return errorResponse('X_DOWNLOAD_SCOPE', '插件入口仅可提交 X 下载任务', 403, requestId, cors);
++    }
+     if (isCompanionPath(url.pathname)) {
+       const actor = trustedOwner || await authorize(ctx, env, {}, request);
+       if (isStudyDesktopPath(url.pathname)) return handleStudyDesktop(request, env, actor);
+diff --git a/src/companion/agent/host/subscriptions.mjs b/src/companion/agent/host/subscriptions.mjs
+index 56848dd..4a1163c 100644
+--- a/src/companion/agent/host/subscriptions.mjs
++++ b/src/companion/agent/host/subscriptions.mjs
+@@ -2,6 +2,7 @@ import {forwardRecordPhoto} from './record-photo.mjs';
+ import {createWorker} from '../worker.mjs';
+ import {handleReminderReview} from './reminder-review.mjs';
+ import {isTaskWorkspaceApi} from './task-workspace-routes.mjs';
++import {isXDownloadClient, isXDownloadRequest} from './x-download-access.mjs';
+ 
+ const prefix = '/api/companion';
+ const fail = (status, code, message) => Response.json({error: {code, message}}, {status, headers: {'Cache-Control': 'no-store'}});
+@@ -28,7 +29,14 @@ export async function handleCompanion(request, env, actor, fromMain) {
+   if (!actor) return fail(403, 'ACCESS_DENIED', '需要有效的 Access 身份');
+   const url = new URL(request.url);
+   const origin = request.headers.get('Origin');
+-  if (!fromMain && !['GET', 'HEAD'].includes(request.method)
++  const plugin = isXDownloadClient(request);
++  if (plugin && (fromMain || actor.role !== 'bot')) {
++    return fail(403, 'X_DOWNLOAD_TOKEN_REQUIRED', '请使用 subscriptions-api 的 Access Service Token');
++  }
++  if (plugin && !await isXDownloadRequest(request)) {
++    return fail(403, 'X_DOWNLOAD_SCOPE', '插件入口仅可提交任一终端的 X 下载任务');
++  }
++  if (!plugin && !fromMain && !['GET', 'HEAD'].includes(request.method)
+     && (origin && origin !== url.origin || request.headers.get('Sec-Fetch-Site') === 'cross-site')) {
+     return fail(403, 'ORIGIN_DENIED', '仅允许同源操作');
+   }

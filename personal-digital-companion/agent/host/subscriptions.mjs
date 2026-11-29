@@ -2,6 +2,7 @@ import {forwardRecordPhoto} from './record-photo.mjs';
 import {createWorker} from '../worker.mjs';
 import {handleReminderReview} from './reminder-review.mjs';
 import {isTaskWorkspaceApi} from './task-workspace-routes.mjs';
+import {isXDownloadClient, isXDownloadRequest} from './x-download-access.mjs';
 
 const prefix = '/api/companion';
 const fail = (status, code, message) => Response.json({error: {code, message}}, {status, headers: {'Cache-Control': 'no-store'}});
@@ -28,7 +29,14 @@ export async function handleCompanion(request, env, actor, fromMain) {
   if (!actor) return fail(403, 'ACCESS_DENIED', '需要有效的 Access 身份');
   const url = new URL(request.url);
   const origin = request.headers.get('Origin');
-  if (!fromMain && !['GET', 'HEAD'].includes(request.method)
+  const plugin = isXDownloadClient(request);
+  if (plugin && (fromMain || actor.role !== 'bot')) {
+    return fail(403, 'X_DOWNLOAD_TOKEN_REQUIRED', '请使用 subscriptions-api 的 Access Service Token');
+  }
+  if (plugin && !await isXDownloadRequest(request)) {
+    return fail(403, 'X_DOWNLOAD_SCOPE', '插件入口仅可提交任一终端的 X 下载任务');
+  }
+  if (!plugin && !fromMain && !['GET', 'HEAD'].includes(request.method)
     && (origin && origin !== url.origin || request.headers.get('Sec-Fetch-Site') === 'cross-site')) {
     return fail(403, 'ORIGIN_DENIED', '仅允许同源操作');
   }
