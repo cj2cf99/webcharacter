@@ -4468,7 +4468,7 @@ WSL2 的交互式 AGY 偏好已设为 Hydrogen Medium。绯月恢复后在正式
 - 正式 `POST /v1/borrow` 的合成请求返回预期标记，用时 7435 毫秒。实际待命和隔离借用进程均使用 AGY CLI 1.5.25 和 `gemini-4-hydrogen-medium`。
 - 截至 18:39:24，正式 `任务通信.jsonl` 自 18:34:31 起共 29 条可读记录。第 1084 行在 18:34:33 记录 AGY CLI 就绪，第 1093、1095 行分别在 18:35:37 和 18:35:50 记录 Hydrogen Medium 完成工作任务。该时段 Gemini API 兜底为 0。
 - 另在隔离进程中加载 SHA-256 核对过的实装代码，并让 Gemini 替身可用。模拟 AGY 失败、半岛返回 502 后，普通文字和结构化请求共留下两条失败回执，对练直接转官方 DeepSeek 替身，Gemini 请求为 0。无合适轻量中度型号的借用返回 `AGY_LIGHT_MODEL_UNAVAILABLE`。
-- 原文件恢复副本位于正式安装目录内的 `output/install-backup-agy-no-gemini-20261205-182847`。源码项目 `output/agy-no-gemini-20261205` 保存安装回执、正式借用回执、日志核对和隔离回放。源码改动处于 Git 工作区。
+- 原文件恢复副本位于正式安装目录内的 `output/install-backup-agy-no-gemini-20261205-182847`。源码项目 `output/agy-no-gemini-20261205` 保存安装回执、正式借用回执、日志核对和隔离回放。本轮源码归档提交为 96ac9e26e9d3b3d3bda667c954058d0e07e1035b，已推送到 codex/workspace-checkpoint-20261120 并回读确认。
 
 ### 移除 Gemini 兜底的花园登记回执
 
