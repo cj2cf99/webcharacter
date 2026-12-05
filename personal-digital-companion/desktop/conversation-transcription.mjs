@@ -966,7 +966,7 @@ export function createConversationTranscription({profile,safeStorage,model,regis
       const steps=Object.values(job.steps??{}).map(({id,state,error,attempts,input,output})=>({id,state,error,attempts,input,output}));
       return {...status(job),result:job.result,selected:job.selected,receipts:job.receipts,steps,claims:job.claims};
     },
-    async edit({id,rowId,values}={}){
+    async edit({id,rowId,values,confirmedNotes=[]}={}){
       allowedId(id);
       const {templates:{templates}}=await loadSkill();
       const job=get(id);
@@ -978,16 +978,26 @@ export function createConversationTranscription({profile,safeStorage,model,regis
       const names=[...new Set([...required,...(template.optional??[]),...(template.optionalFromSource??[])])];
       const fields=names.map(key=>({key,required:required.includes(key),value:key==='categoryLabel'?row.categoryLabel:row.params[key],
         limit:key==='title'?template.format?.titleLimit:key===template.format?.bodyField?template.format.bodyLimit:undefined}));
-      if(values===undefined)return {fields};
+      // 字段和前置关系由程序校验。模型写下的自由文本缺项由用户对照草稿确认。
+      const fieldIssues=new Map(names.map(key=>[key,key]));
+      fieldIssues.set('category_id','categoryLabel');
+      fieldIssues.set('有效提醒时间','deadline');
+      fieldIssues.set('标题超出登记上限','title');
+      fieldIssues.set('正文超出登记上限',template.format?.bodyField);
+      const missingNotes=[...new Set(row.missing.filter(note=>!fieldIssues.has(note)&&note!=='前置登记'&&note!==missingDependency))];
+      if(values===undefined)return {fields,missingNotes};
       if(!values||typeof values!=='object'||Array.isArray(values)||Object.keys(values).some(key=>!names.includes(key)))
         throw Error('修改包含不支持的字段');
+      if(!Array.isArray(confirmedNotes)||confirmedNotes.some(note=>!missingNotes.includes(note)))
+        throw Error('待补内容已变化，请重新打开这条记录核对');
       const changedFields=[];
       for(const field of fields){
         const {key,limit}=field;
-        if(!Object.hasOwn(values,key)||values[key]===(field.value??''))continue;
+        if(!Object.hasOwn(values,key))continue;
         if(typeof values[key]!=='string')throw Error('字段内容无效');
         const value=values[key].trim();
         if(!value&&field.required)throw Error('请填写必填字段');
+        if(value===(field.value??''))continue;
         if(limit&&value.length>limit)throw Error('修改后的文字超出登记上限');
         if(key==='deadline'){
           const day=value.slice(0,10),date=new Date(day+'T00:00:00Z');
@@ -1003,11 +1013,12 @@ export function createConversationTranscription({profile,safeStorage,model,regis
         changedFields.push(key);
       }
       if(changedFields.length){
-        const fixes={title:'标题超出登记上限',deadline:'有效提醒时间',[template.format?.bodyField]:'正文超出登记上限'};
-        row.missing=row.missing.filter(item=>!changedFields.some(key=>item===key||item===fixes[key]));
         row.sources=row.sources.filter(item=>!changedFields.includes(item.field));
         row.sources.push(...changedFields.map(field=>({field,kind:'manual',basis:'确认前手动编辑'})));
         delete row.prepareError;
+      }
+      if(changedFields.length||confirmedNotes.length){
+        row.missing=row.missing.filter(item=>!confirmedNotes.includes(item)&&!changedFields.includes(fieldIssues.get(item)));
         checkDependencies(job.result.rows);
         save(job,'ready');changed();
       }

@@ -22,6 +22,7 @@ async function createFailingAgyScript(t, message = 'QUOTA_EXCEEDED') {
   await writeFile(
     script,
     `import {appendFileSync} from 'node:fs';
+if (process.argv[2] === 'models') { console.log('gemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)'); process.exit(0); }
 appendFileSync(${JSON.stringify(countFile)}, '1\\n');
 if (process.argv.includes('--version')) { console.log('0.0.0-test'); process.exit(0); }
 console.log(JSON.stringify({status: 'ERROR', error: ${JSON.stringify(message)}}));

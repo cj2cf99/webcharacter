@@ -59,6 +59,15 @@ async function setup(t,decision,{first='observe',position='[300,200,100,120]',va
   return {profile,options,service,notes,views,prompts,captures:()=>captures,onReady:()=>new Promise(r=>{wake=r;})};
 }
 const ask={action:'ask',record:'nag',text:'老公，这弯月亮是你画的吗？',focus:'月牙',drawing:''};
+test('暂停主动视觉后，模型给出旧观察动作也不会截图',async t=>{
+  const f=await setup(t,ask);
+  const service=createSceneCuriosity({...f.options,vision:undefined});
+  t.after(()=>service.close());
+  await service.run(signal);
+  assert.equal(f.captures(),0);
+  assert.doesNotMatch(f.prompts[0].prompt,/屏幕/);
+  assert.deepEqual(f.views[0].frames,[]);
+});
 test('生产路径把场景问题交给待确认，队列暂满也保留原题和同帧',async t=>{
   const f=await setup(t,ask);
   const offered=[];

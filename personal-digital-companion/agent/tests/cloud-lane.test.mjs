@@ -50,20 +50,50 @@ test('私密任务留本机；云端结果与字段不符时报无效而非交�
     {code:'DEEPSEEK_RESULT_INVALID'});
 });
 
-test('截图问答经 Gemini 官方兼容端点，使用 flash-lite，无证据时返回原因',async()=>{
-  const {cloudVision}=await import('../../desktop/ai-gateway.mjs');
+test('Gemini 文字在网关立即返回停用原因',async()=>{
   const {requestGemini}=await import('../../desktop/ai-gateway.mjs');
-  let seen;
-  const make=content=>cloudVision({request:(payload,options)=>requestGemini(payload,{...options,key:'gem-key',fetcher:async(url,init)=>{
-    seen={url,auth:init.headers.authorization,body:JSON.parse(init.body)};
-    return Response.json({choices:[{finish_reason:'stop',message:{content}}]});
-  }})});
-  const image={mime_type:'image/png',data_base64:'AAAA'};
-  assert.deepEqual(await make('图中是一只猫')('图里有什么？',image,AbortSignal.timeout(5000)),{text:'图中是一只猫'});
-  assert.equal(seen.url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
-  assert.equal(seen.auth,'Bearer gem-key');assert.equal(seen.body.model,'gemini-3.1-flash-lite');assert.equal(seen.body.reasoning_effort,'medium');
-  assert.equal(seen.body.messages[1].content[0].image_url.url,'data:image/png;base64,AAAA');
-  assert.match((await make('[UNCERTAIN]')('图里有什么？',image,AbortSignal.timeout(5000))).reason,/无法可靠判断/);
+  const reason='Gemini 暂时被排除，理由：扣费明显快于预期';
+  await assert.rejects(requestGemini({messages:[]},{key:'fixture-key',fetcher:()=>assert.fail('停用后不可发起请求'),
+    audit:()=>assert.fail('停用后不可创建请求审计')}),{code:'GEMINI_EXCLUDED',message:reason});
+});
+
+test('半岛只用专用密钥发送 JPEG，文字仍读普通密钥，单次失败直接回执',async t=>{
+  const {cloudVision,isBandaoVisionConfigured,requestBandao,setCloudTaskAudit}=await import('../../desktop/ai-gateway.mjs');
+  const {bandao_api_key,bandao_api_high_key}=process.env;
+  const calls=[],audits=[];
+  let status=200;
+  t.after(()=>{
+    for(const [name,value] of Object.entries({bandao_api_key,bandao_api_high_key})){
+      if(value===undefined)delete process.env[name];else process.env[name]=value;
+    }
+    setCloudTaskAudit(undefined);
+  });
+  process.env.bandao_api_key='fixture-text';
+  process.env.bandao_api_high_key='fixture-vision';
+  setCloudTaskAudit(event=>{audits.push(event);return async()=>{};});
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    calls.push({url,authorization:options.headers.authorization,body:JSON.parse(options.body)});
+    return status===200?Response.json({choices:[{finish_reason:'stop',message:{content:'图中有蓝色方块'}}]}):new Response('',{status});
+  });
+  const vision=cloudVision(),image={mime_type:'image/jpeg',data_base64:'/9j/AA=='};
+  assert.equal(isBandaoVisionConfigured(),true);
+  assert.deepEqual(await vision('图里有什么？',image),{text:'图中有蓝色方块'});
+  assert.deepEqual(calls[0].body.messages[1].content,[
+    {type:'image_url',image_url:{url:'data:image/jpeg;base64,/9j/AA=='}},{type:'text',text:'图里有什么？'}
+  ]);
+  assert.equal(audits[0].input.messages[1].content[0].image_url.url,'[JPEG 图像已省略]');
+  assert.equal(audits[0].purpose,'半岛识图');
+  await requestBandao({messages:[{role:'user',content:'文字检查'}]},{fallback:false});
+  status=502;
+  assert.deepEqual(await vision('图里有什么？',image),{reason:'半岛识图失败（HTTP 502）',code:'DEEPSEEK_HTTP_502'});
+  assert.deepEqual(calls.map(call=>call.authorization),['Bearer fixture-vision','Bearer fixture-text','Bearer fixture-vision']);
+  assert.ok(calls.every(call=>call.url==='https://sub.bandaoapi.com/v1/chat/completions'&&
+    call.body.model==='deepseek-v4.1-flash'&&call.body.reasoning_effort==='low'));
+  delete process.env.bandao_api_high_key;
+  assert.equal(isBandaoVisionConfigured(),false);
+  assert.equal((await vision('图里有什么？',image)).code,'DEEPSEEK_KEY_MISSING');
+  assert.match((await vision('图里有什么？',{...image,mime_type:'image/png'})).reason,/JPEG/);
+  assert.equal(calls.length,3);
 });
 
 test('公用识图模块优先走本机 AGY CLI 并自动清理临时图片，未安装时回退备用视觉',async t=>{

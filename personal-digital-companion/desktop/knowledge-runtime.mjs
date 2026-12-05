@@ -71,7 +71,7 @@ const knowledgeSignals=(message,condition)=>normalized(message).includes(normali
 const application=(answer,rows)=>({state:'apply',private:true,answer,rules:rows.map(({id,revision,kind,body})=>({id,revision,kind,body}))});
 
 export function createKnowledgeRuntime({store,model,beforeAccess=()=>{}}){
-  async function inspect({text,source,context,previous,scope='answer',signal,learn=true,direct=false,priority=6,judge=model,onDevice=false}){
+  async function inspect({text,source,context,previous,scope='answer',signal,learn=true,direct=false,priority=6,judge=model,onDevice=false,onCandidates,ephemeral=false}){
     const input=length(text,4200);
     if(!input)return empty;
     const directive=direct&&explicitKnowledgeRule(input);
@@ -96,13 +96,14 @@ export function createKnowledgeRuntime({store,model,beforeAccess=()=>{}}){
     const scoresStrong=retrieved.some(row=>row.score>=20);
     const strongNegative=retrieved.some(row=>row.kind==='negative'&&row.score>=20);
     const cards=scoresStrong?retrieved.filter(row=>row.score>=20||!strongNegative&&row.kind==='negative'&&row.score>=2):retrieved;
+    onCandidates?.(cards);
     const found=cards.some(row=>row.score>0);
     const possible=scope==='active'||scope==='question'||knowledgeQuestion.test(input)||once;
     if(!cards.length&&!possible)return empty;
     if(!found&&!possible&&!['registration','transcription','server-task'].includes(scope))return empty;
     const literal=scope==='answer'&&!once&&literalRule(input,cards,context);
     if(literal)return application(literal.answer,[literal.rule]);
-    const cacheKey=scope==='active'&&source?[source,input,context,cards.map(row=>[row.id,row.revision])]:null;
+    const cacheKey=scope==='active'&&source&&!ephemeral?[source,input,context,cards.map(row=>[row.id,row.revision])]:null;
     const cached=cacheKey&&store.resolved(cacheKey);
     if(cached)return application(cached.answer,cards.filter(row=>cached.cards.some(card=>card.id===row.id&&card.revision===row.revision)));
     // 无本机判断时不能因命中私有线索将原材料交给云端判断。
@@ -116,7 +117,8 @@ export function createKnowledgeRuntime({store,model,beforeAccess=()=>{}}){
         row.发言者==='你'&&!isKnowledgeFeedback(row.原话))}:context;
       decision=await judge.memory(JSON.stringify({入口:scope,材料:input,上下文:safeContext,此前实际做法:once?previous:undefined,
         是否一次纠正:once,知识:[...cardByRef].map(([id,{kind,body}])=>({id,kind,
-          ...Object.fromEntries(Object.entries(body).filter(([field])=>!['source','related'].includes(field)))})),
+           ...Object.fromEntries(Object.entries(body).filter(([field])=>!['source','related','supplement'].includes(field))),
+           ...(body.supplement?{supplement:body.supplement.slice(0,450)}:{})})),
         已知疑问与错因:[...groupByRef].map(([id,{kind,body}])=>({id,kind,title:body.title,aliases:body.aliases}))}),
       instruction,schema,signal,{aiPriority:priority,name:'knowledge-library',version:'1',stage:'核对适用知识',
         boundedOutput:true,maxTokens:580,aiRole:'main',aiPrivate:true,...(onDevice?{onDevice:true}:{})});

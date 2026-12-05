@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('conversations',{
   onPending:callback=>ipcRenderer.on('conversation:pending-changed',()=>callback()),
   onChecks:callback=>ipcRenderer.on('conversation:checks-changed',()=>callback()),
   markNoticeRead:id=>ipcRenderer.invoke('conversation:read-notices',id),
-  openNotice:id=>ipcRenderer.invoke('conversation:notice-open',id),
+  openNotice:(id,target)=>ipcRenderer.invoke('conversation:notice-open',id,target),
   xVideo:id=>ipcRenderer.invoke('conversation:x-video',id),
   xVideoPlay:(id,index)=>ipcRenderer.invoke('conversation:x-video-play',id,index),
   openSource:url=>ipcRenderer.invoke('conversation:source',url),

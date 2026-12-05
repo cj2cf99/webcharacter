@@ -12,10 +12,14 @@ const stub='data:text/javascript,export const createAiNetworkPool=()=>({dispatch
 registerHooks({resolve:(specifier,context,next)=>specifier.endsWith('/ai-network-pool.mjs')?
   {url:stub,shortCircuit:true}:next(specifier,context)});
 process.env.bandao_api_key=process.env.gemini_aoxing_API_KEY='fixture-key';
-const {askBandaoJson,requestBandao,resetBandaoCooldown,setCloudTaskAudit,setCloudFallbackLog}=await import('../../desktop/ai-gateway.mjs');
+const {askBandaoJson,createCloudClient,requestBandao,resetBandaoCooldown,setCloudTaskAudit,setCloudFallbackLog}=await import('../../desktop/ai-gateway.mjs');
 const {createConversationThreads}=await import('../../desktop/conversation-threads.mjs');
 const {createConversationTranscription}=await import('../../desktop/conversation-transcription.mjs');
 const {generateDeepSeekDraft}=await import('../../desktop/transcription-deepseek.mjs');
+const geminiStub={
+  geminiReady:()=>true,
+  geminiRequest:createCloudClient({endpoint:'https://gemini.fixture.invalid/v1/chat/completions',keyName:'gemini_aoxing_API_KEY',codePrefix:'GEMINI_'}).request
+};
 
 test('连续 3 次故障后冷却直走兜底，冷却期的恢复记录不抵消更早的真实失败',async t=>{
   resetBandaoCooldown();
@@ -37,7 +41,7 @@ test('连续 3 次故障后冷却直走兜底，冷却期的恢复记录不抵�
   };
   const ask=()=>{
     calls=[];
-    return requestBandao({messages:[{role:'user',content:'你好'}]},{purpose:'公开问答',agyReady:()=>false});
+    return requestBandao({messages:[{role:'user',content:'你好'}]},{...geminiStub,purpose:'公开问答',agyReady:()=>false});
   };
   const from=Date.now()-1000;
   await ask();
@@ -90,7 +94,7 @@ test('严格连续故障才冷却；到期回到主通道，冷却中兜底全�
   };
   const ask=()=>{
     calls=[];
-    return askBandaoJson({instruction:'回复',schema:{type:'object',properties:{reply:{type:'string'}},required:['reply']},input:'hi',agyReady:()=>false});
+    return askBandaoJson({...geminiStub,instruction:'回复',schema:{type:'object',properties:{reply:{type:'string'}},required:['reply']},input:'hi',agyReady:()=>false});
   };
   // 502, 502, 400, 502：中间被 400 打断，计数清零，不应冷却
   bandaoPlan=[502,502,400,502];
@@ -146,7 +150,7 @@ test('转录补拟主通道超时不误判为取消，可正常兜底成功并�
     return {candidates:[],notes:[]};
   },close(){}};
   const tr=createConversationTranscription({profile:dir,safeStorage:codec,model,log:logs.write,
-    generateRemoteDraft:(input,instruction,schema,signal)=>generateDeepSeekDraft(input,instruction,schema,signal,{timeoutMs:30,agyReady:()=>false})});
+    generateRemoteDraft:(input,instruction,schema,signal)=>generateDeepSeekDraft(input,instruction,schema,signal,{...geminiStub,timeoutMs:30,agyReady:()=>false})});
   t.after(async()=>{setCloudTaskAudit(undefined);setCloudFallbackLog(undefined);await tr.close();store.close();await rm(dir,{recursive:true,force:true});});
 
   const runBatch=async text=>{
@@ -211,7 +215,7 @@ test('转录默认 150s 外层预算在主通道 60s 耗尽后仍允许 Gemini �
     return {candidates:[],notes:[]};
   },close(){}};
   const tr=createConversationTranscription({profile:dir,safeStorage:codec,model,log:logs.write,
-    generateRemoteDraft:(input,instruction,schema,signal)=>generateDeepSeekDraft(input,instruction,schema,signal,{agyReady:()=>false})});
+    generateRemoteDraft:(input,instruction,schema,signal)=>generateDeepSeekDraft(input,instruction,schema,signal,{...geminiStub,agyReady:()=>false})});
   t.after(async()=>{setCloudTaskAudit(undefined);setCloudFallbackLog(undefined);await tr.close();store.close();await rm(dir,{recursive:true,force:true});});
 
   const line=store.create();

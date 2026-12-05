@@ -31,7 +31,7 @@ const CHAT_INTENT_SCHEMA = {
 /**
  * 创建基于 AGY CLI 的本地模型替换实现
  */
-export function createAgyCliModel({log, model = 'gemini-3.8-flash-low', fallback, cooldownMs = 5 * 60_000, ownsStandby = true} = {}) {
+export function createAgyCliModel({log, model, fallback, cooldownMs = 5 * 60_000, ownsStandby = true} = {}) {
   let closed = false;
   // 备用进程全应用共用一个：借用它的临时模型（专聊）关闭时不能停掉。
   const releaseStandby = () => { if (ownsStandby) stopAgyStandby(); };
@@ -41,7 +41,7 @@ export function createAgyCliModel({log, model = 'gemini-3.8-flash-low', fallback
   let busyCount = 0;
   let workSession = null;
   let agyCooldownUntil = 0;
-  let status = {state: 'idle', model: 'AGY CLI (Gemini 3.8 Flash)', backend: 'AGY CLI'};
+  let status = {state: 'idle', model: model ? `AGY CLI (${model})` : 'AGY CLI', backend: 'AGY CLI'};
 
   const inCooldown = () => Boolean(typeof fallback === 'function' && cooldownMs > 0 && Date.now() < agyCooldownUntil);
 
@@ -303,7 +303,7 @@ export function createAgyCliModel({log, model = 'gemini-3.8-flash-low', fallback
       if (talk.result) {
         const parsed = extractJson(talk.result.response);
         if (parsed !== undefined && valid(parsed, schema)) {
-          writeTraffic('批处理任务完成', started, undefined, {session_turns: batch.turns});
+          writeTraffic('批处理任务完成', started, undefined, {session_turns: batch.turns, agy_model: talk.result.agyModel});
           return parsed;
         }
       } else if (isAgyResourceExhausted()) {
@@ -326,7 +326,7 @@ export function createAgyCliModel({log, model = 'gemini-3.8-flash-low', fallback
       result.fallback ? '工作任务完成（半岛兜底）' : '工作任务完成',
       started,
       undefined,
-      result.fallback ? {fallback: result.fallback, agy_error: result.agyError} : {}
+      result.fallback ? {fallback: result.fallback, agy_error: result.agyError} : {agy_model: result.agyModel}
     );
     return result.structuredOutput || result.response;
   }

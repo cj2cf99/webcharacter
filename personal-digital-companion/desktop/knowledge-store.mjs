@@ -6,26 +6,29 @@ import {createKnowledgeKeyring,knowledgeIndex,knowledgeUnavailable,openKnowledge
 
 const version=2;
 const pageSize=6;
+export const knowledgeCaseLimit=12;
 const metadata=['cards','groups','instances','receipts','checks'];
 const kinds=new Set(['positive','negative']);
 const normalize=value=>String(value??'').normalize('NFKC').toLocaleLowerCase().replace(/[\p{P}\p{S}\s]+/gu,'');
+const names=body=>[body.title,...(body.aliases??[])];
 const text=(value,max=2000)=>typeof value==='string'?value.trim().slice(0,max):'';
 const strings=(value,limit=12)=>Array.isArray(value)?[...new Set(value.map(item=>text(item,300)).filter(Boolean))].slice(0,limit):[];
-const clauses=(value,a,b)=>Array.isArray(value)?value.slice(0,12).map(row=>({[a]:text(row?.[a],500),[b]:text(row?.[b],800)}))
+const clauses=(value,a,b)=>Array.isArray(value)?value.slice(0,knowledgeCaseLimit).map(row=>({[a]:text(row?.[a],500),[b]:text(row?.[b],800)}))
   .filter(row=>row[a]&&row[b]):[];
 
 export function readKnowledgeCard(value,type,{draft=false}={}){
   if(!kinds.has(type))throw Error('知识库类型无效');
-  const common={title:text(value?.title,120),aliases:strings(value?.aliases),source:text(value?.source,1600)};
+  const common={title:text(value?.title,120),aliases:strings(value?.aliases),source:text(value?.source,1600),
+    links:strings(value?.links),curiosity:text(value?.curiosity,500)};
   if(!common.title)throw Error('请输入知识标题');
   if(type==='positive'){
     const definition=text(value.definition),cases=clauses(value.cases,'when','do');
     if(!draft&&(!definition||!cases.length))throw Error('请填写定义和至少一种条件及做法');
-    return {...common,definition,cases};
+    return {...common,definition,cases,supplement:text(value.supplement,1800)};
   }
   const condition=text(value.condition),mistake=text(value.mistake),reason=text(value.reason),instead=text(value.instead);
   if(!draft&&(!condition||!mistake||!reason||!instead))throw Error('请填写适用条件、错误做法、原因和替代办法');
-  return {...common,condition,mistake,reason,instead,exceptions:clauses(value.exceptions,'when','do'),related:text(value.related,80)};
+  return {...common,condition,mistake,reason,instead,exceptions:clauses(value.exceptions,'when','do'),related:text(value.related,300)};
 }
 
 function words(value){
@@ -90,7 +93,8 @@ export function createKnowledgeStore(profile,now=Date.now){
         next.exec('COMMIT');
       }else if(schema!==version)throw knowledgeUnavailable('知识库版本不兼容，原文件已保留。');
       key=keyring.load(keyId(next));
-      next.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1500');
+      next.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1500;
+        CREATE TABLE IF NOT EXISTS journal (id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, body BLOB NOT NULL)`);
       db=next;
       return db;
     }catch(error){next?.close();key?.fill(0);key=undefined;throw error.code==='KNOWLEDGE_UNAVAILABLE'?error:knowledgeUnavailable();}
@@ -137,20 +141,28 @@ export function createKnowledgeStore(profile,now=Date.now){
   const closeGroup=(id,cardId)=>sql("UPDATE groups SET state='closed',card=?,revision=revision+1,updated=? WHERE id=?")
     .run(cardId,now(),id);
   function summary(row,groupRow=false){
-    return {id:row.id,kind:row.kind,revision:row.revision,state:row.state,updated:row.updated,title:row.body.title,
+    return {id:row.id,kind:row.kind,revision:row.revision,state:row.state,updated:row.updated,title:row.body.title,aliases:row.body.aliases,
       ...(groupRow?{card:row.card,count:sql('SELECT COUNT(*) AS n FROM instances WHERE group_id=?').get(row.id).n}:{})};
   }
   function items({view='positive',kind='',query='',page=1}={}){
     const isGroup=view==='pending';
-    if(!isGroup&&!kinds.has(view))throw Error('知识视图无效');
+    if(!isGroup&&view!=='index'&&!kinds.has(view))throw Error('知识视图无效');
     const table=isGroup?'groups':'cards',filter=kinds.has(kind)?kind:'';
-    const where=isGroup?"state='pending' AND (?='' OR kind=?)":'kind=?';
-    const args=isGroup?[filter,filter]:[view];
+    const where=isGroup?"state='pending' AND (?='' OR kind=?)":view==='index'?"(?='' OR kind=?)":'kind=?';
+    const args=isGroup||view==='index'?[filter,filter]:[view];
     const from=' FROM '+table+' WHERE '+where,select='SELECT *'+from+' ORDER BY updated DESC,id';
     const wanted=Number.isSafeInteger(page)?Math.max(1,page):1;
     const paginate=(total,read)=>{
       const pages=Math.max(1,Math.ceil(total/pageSize)),position=Math.min(wanted,pages);
-      return {page:position,pages,total,rows:read((position-1)*pageSize).map(row=>summary(row,isGroup))};
+      const rows=read((position-1)*pageSize).map(row=>summary(row,isGroup));
+      if(view==='index'&&rows.length){
+        const links=new Map(extract({ids:rows.map(row=>row.id)}).map(row=>[row.id,row]));
+        for(const row of rows){
+          row.links=links.get(row.id).links;
+          row.backlinks=links.get(row.id).backlinks;
+        }
+      }
+      return {page:position,pages,total,rows};
     };
     if(!query){
       const total=sql('SELECT count(*) AS n'+from).get(...args).n;
@@ -163,6 +175,32 @@ export function createKnowledgeStore(profile,now=Date.now){
     }
     return paginate(matches.length,offset=>matches.slice(offset,offset+pageSize));
   }
+  const allCards=()=>sql('SELECT * FROM cards ORDER BY updated DESC,id').all().map(row=>publicRow(row));
+  function named(term,kind){
+    const keys=new Set((Array.isArray(term)?term:[term]).map(normalize).filter(Boolean));
+    return keys.size?allCards().filter(row=>(!kind||row.kind===kind)&&names(row.body).some(name=>keys.has(normalize(name)))):[];
+  }
+  const linkIds=body=>[...new Set([...(body.links??[]),body.related].filter(Boolean))];
+  function extract({kind,query='',ids}={}){
+    const rows=allCards();
+    const byId=new Map(rows.map(row=>[row.id,row]));
+    const reverse=new Map();
+    for(const row of rows)for(const id of linkIds(row.body)){
+      if(!reverse.has(id))reverse.set(id,[]);
+      reverse.get(id).push(summary(row));
+    }
+    const selected=ids?new Set(ids):null;
+    const describe=id=>{const row=byId.get(id);return row?summary(row):null;};
+    return rows.filter(row=>(!kind||row.kind===kind)&&(!selected||selected.has(row.id))&&
+      (!query||knowledgeMatch(query,names(row.body)))).map(row=>({...row,
+      links:linkIds(row.body).map(describe).filter(Boolean),
+      backlinks:reverse.get(row.id)??[]}));
+  }
+  function namedGroups(terms){
+    const keys=new Set(terms.map(normalize).filter(Boolean));
+    return sql("SELECT * FROM groups WHERE kind='positive' AND state<>'closed' ORDER BY updated DESC").all()
+      .map(row=>publicRow(row,'groups')).filter(row=>names(row.body).some(name=>keys.has(normalize(name))));
+  }
   function detail(id,isGroup=false){
     if(isGroup){
       const row=group(id);
@@ -171,8 +209,17 @@ export function createKnowledgeStore(profile,now=Date.now){
     }
     const row=card(id);
     if(!row)throw Error('知识条目已不存在');
-    return {...row,gaps:groupsFor(id).map(gap=>summary(gap,true)),
+    const [indexed]=extract({ids:[id]});
+    return {...indexed,gaps:groupsFor(id).map(gap=>summary(gap,true)),
       related:row.body.related?card(row.body.related):null};
+  }
+  function closeDraft(id,cardId,revision){
+    return transaction(()=>{
+      const row=group(id);
+      if(!row||row.state==='closed'||row.revision!==revision)return false;
+      closeGroup(id,cardId);
+      return true;
+    });
   }
   function candidates(query,table='cards'){
     const groupRows=table==='groups';
@@ -198,7 +245,23 @@ export function createKnowledgeStore(profile,now=Date.now){
     if(id&&(!old||old.revision!==revision||old.kind!==kind))throw Error('知识已更新，请对照当前版本后重试');
     if(!['active','disabled'].includes(state))throw Error('知识状态无效');
     const data=readKnowledgeCard(body,kind);
-    if(data.related&&card(data.related)?.kind!=='positive')throw Error('请选择有效的关联正向条目');
+    const rows=allCards();
+    const previousNames=new Set(old?names(old.body).map(normalize):[]);
+    const incoming=new Set(names(data).map(normalize).filter(Boolean));
+    data.aliases=data.aliases.filter((alias,index,aliases)=>normalize(alias)&&normalize(alias)!==normalize(data.title)&&
+      aliases.findIndex(value=>normalize(value)===normalize(alias))===index);
+    const duplicate=rows.find(row=>row.id!==id&&row.kind===kind&&names(row.body).some(name=>
+      incoming.has(normalize(name))&&!previousNames.has(normalize(name))));
+    if(duplicate)throw Error('标题或别称已属于「'+duplicate.body.title+'」，请打开原词条修改。');
+    function resolveLink(value,requiredKind){
+      const exact=rows.find(row=>row.id===value);
+      const matches=exact?[exact]:rows.filter(row=>names(row.body).some(name=>normalize(name)===normalize(value)));
+      const valid=matches.filter(row=>row.id!==id&&(!requiredKind||row.kind===requiredKind));
+      if(valid.length!==1)throw Error('无法唯一关联「'+value+'」，请使用确切标题、别称或条目编号。');
+      return valid[0].id;
+    }
+    if(data.related)data.related=resolveLink(data.related,'positive');
+    data.links=[...new Set(data.links.map(value=>resolveLink(value)))];
     const key=id??randomUUID(),next=(old?.revision??0)+1;
     sql(`INSERT INTO cards VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,
       state=excluded.state,updated=excluded.updated,body=excluded.body`).run(key,kind,next,state,now(),encode(data,'cards',key));
@@ -206,6 +269,61 @@ export function createKnowledgeStore(profile,now=Date.now){
     return card(key);
   }
   function saveCard(input){return transaction(()=>writeCard(input));}
+  function draft({term,body,cardId,replace=false,id:requestedId}){
+    return transaction(()=>{
+      const current=cardId?card(cardId):null;
+      const existing=requestedId?group(requestedId):namedGroups([term,body.title,...(body.aliases??[])])[0];
+      if(requestedId&&(existing?.kind!=='positive'||existing.state==='closed'))throw Error('草稿已变更，请重新打开目录。');
+      if(existing?.state==='pending'&&!replace)return detail(existing.id,true);
+      const id=existing?.id??randomUUID();
+      const value=readKnowledgeCard(body,'positive',{draft:true});
+      if(existing)sql("UPDATE groups SET state='pending',revision=revision+1,updated=?,card=?,base=?,body=? WHERE id=?")
+        .run(now(),current?.id??existing.card,current?.revision??existing.base,encode(value,'groups',id),id);
+      else sql('INSERT INTO groups VALUES (?,?,?,?,?,?,?,?)').run(id,'positive',1,'pending',now(),current?.id??null,
+        current?.revision??null,encode(value,'groups',id));
+      return detail(id,true);
+    });
+  }
+  function journal(kind,{since=0,limit=100,offset=0}={}){
+    return sql('SELECT id,at,body FROM journal WHERE kind=? AND at>=? ORDER BY at DESC,rowid DESC LIMIT ? OFFSET ?')
+      .all(kind,since,limit,offset).map(row=>({id:row.id,at:row.at,...decode(row.body,'journal',row.id)}));
+  }
+  function note(kind,value,at=now()){
+    const id=randomUUID();
+    sql('INSERT INTO journal VALUES (?,?,?,?)').run(id,kind,at,encode(value,'journal',id));
+    if(kind==='hit')sql("DELETE FROM journal WHERE id IN (SELECT id FROM journal WHERE kind='hit' ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 100)").run();
+    return id;
+  }
+  function updateResearchNote(id,value){
+    sql("UPDATE journal SET body=? WHERE kind='research' AND id=?").run(encode(value,'journal',id),id);
+  }
+  function finishResearchActivity(receipt,activity){
+    const row=receipt&&sql("SELECT body FROM journal WHERE kind='research' AND id=?").get(receipt);
+    if(row)updateResearchNote(receipt,{...decode(row.body,'journal',receipt),activity});
+    else note('research-activity',activity,activity.at);
+  }
+  function researchActivities(page=1,activeReceipt=null){
+    const offset=6*Math.max(0,Number.isSafeInteger(page)?page-1:0);
+    return sql("SELECT id,kind,at,body FROM journal WHERE kind IN ('research','research-activity') AND id IS NOT ? ORDER BY at DESC,rowid DESC LIMIT 7 OFFSET ?")
+      .all(activeReceipt,offset).map(({id,kind,at,body})=>{
+        const row=decode(body,'journal',id);
+        const receipt=kind==='research'?row:null;
+        const activity=receipt?row.activity??{term:row.term,state:row.cardId?'saved':row.draftId?'pending':'recorded',
+          cardId:row.cardId,draftId:row.draftId,legacy:true}:row;
+        const draftId=receipt?.draftId??activity.draftId;
+        const draft=draftId&&group(draftId);
+        const cardId=receipt?.cardId??activity.cardId??(draft?.state==='closed'?draft.card:null);
+        const linked=cardId&&card(cardId);
+        let state=activity.state;
+        if(receipt?.cardId)state=linked?'saved':'archived';
+        else if(receipt?.draftId||state==='pending'){
+          state=draft?.state==='closed'&&linked?'settled':draft?.state==='pending'?'pending':'archived';
+        }
+        return {...activity,id,at,cardId:linked?cardId:null,
+          draftId:state==='pending'?draft.id:null,state,message:state===activity.state?activity.message:undefined,
+          ...(state==='settled'?{settledAt:draft.updated,currentDefinition:linked.body.definition}:{})};
+      });
+  }
   function correct({source,cardId,revision,body,groupId}){
     if(!source)throw Error('缺少原始纠正编号');
     return transaction(()=>{
@@ -244,7 +362,7 @@ export function createKnowledgeStore(profile,now=Date.now){
       sql('INSERT INTO instances VALUES (?,?,?,?,?)').run(key,g.id,sourceKey,now(),encode({source:text(source,380),point:text(point,300),
         evidence:text(evidence,800),condition:text(condition,600)},'instances',key));
       const count=sql('SELECT COUNT(*) AS n FROM instances WHERE group_id=?').get(g.id).n;
-      sql('UPDATE groups SET state=?,revision=revision+1,updated=? WHERE id=?').run(count>=3?'pending':'collecting',now(),g.id);
+      sql('UPDATE groups SET state=?,revision=revision+1,updated=? WHERE id=?').run(g.state==='pending'||count>=3?'pending':'collecting',now(),g.id);
       return summary(group(g.id),true);
     });
   }
@@ -275,8 +393,9 @@ export function createKnowledgeStore(profile,now=Date.now){
       sql('INSERT INTO groups VALUES (?,?,?,?,?,?,?,?)').run(next,g.kind,1,ids.size>=3?'pending':'collecting',now(),g.card,g.base,
         encode(readKnowledgeCard({title},g.kind,{draft:true}),'groups',next));
       for(const key of ids)sql('UPDATE instances SET group_id=? WHERE id=?').run(next,key);
+      const researchDraft=g.kind==='positive'&&g.state==='pending'&&journal('research',{limit:-1}).some(entry=>entry.draftId===id);
       sql('UPDATE groups SET state=?,revision=revision+1,updated=? WHERE id=?')
-        .run(rows.length-ids.size>=3?'pending':'collecting',now(),id);
+        .run(researchDraft||rows.length-ids.size>=3?'pending':'collecting',now(),id);
       return {original:summary(group(id),true),separated:summary(group(next),true)};
     });
   }
@@ -303,7 +422,8 @@ export function createKnowledgeStore(profile,now=Date.now){
     if(verify){
       const snapshotKey=keyring.load(id);
       try{
-        for(const table of metadata)for(const row of current.prepare('SELECT id,body FROM '+table).iterate())
+        const tables=current.prepare("SELECT 1 FROM sqlite_schema WHERE name='journal'").get()?[...metadata,'journal']:metadata;
+        for(const table of tables)for(const row of current.prepare('SELECT id,body FROM '+table).iterate())
           openKnowledge(snapshotKey,row.body,binding(table,row.id));
       }finally{snapshotKey.fill(0);}
     }
@@ -312,8 +432,10 @@ export function createKnowledgeStore(profile,now=Date.now){
       pending:current.prepare("SELECT COUNT(*) AS n FROM groups WHERE state='pending'").get().n,
       groups:current.prepare('SELECT COUNT(*) AS n FROM groups').get().n,instances:current.prepare('SELECT COUNT(*) AS n FROM instances').get().n,
       receipts:current.prepare('SELECT COUNT(*) AS n FROM receipts').get().n,
-      checks:current.prepare('SELECT COUNT(*) AS n FROM checks').get().n};
+      checks:current.prepare('SELECT COUNT(*) AS n FROM checks').get().n+
+        (current.prepare("SELECT 1 FROM sqlite_schema WHERE name='journal'").get()?current.prepare('SELECT COUNT(*) AS n FROM journal').get().n:0)};
   }
   return {file,keyring,currentKey:()=>keyId(connection()),connection,inspect,card,detail,items,candidates,saveCard,correct,receipt,record,saveGroup,split,resolved,
+    extract,named,namedGroups,draft,draftState:id=>group(id)?.state,journal,note,updateResearchNote,finishResearchActivity,researchActivities,closeDraft,
     importKey,close};
 }

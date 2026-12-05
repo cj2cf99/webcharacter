@@ -51,7 +51,7 @@ export function questionBounds(pet,area,preferredHeight=260){
   return {bounds:{x,y,width,height},tail,tailX:Math.max(20,Math.min(width-60,pet.x+pet.width/2-x-20))};
 }
 
-export function attachScreenQuestion(electron,{win,profile,bundle,root,client,registration,serverTask,history,memory,vision,upgradeVision,readTasks,readTraffic,readDeepSeekStep,checks,reminderRequest,requestRestart,localModel,interactionWork,transcription,openTranscript,threadOptions,log,emotion=()=>null,topics=()=>null,auditPending=()=>[],readQuestionCitation,resumeAudit,openNews,openStudy,xVideo,onForeground=()=>{},onRegistration=()=>{},search=searchPublicWeb,deepseekReply=writeDeepSeekReply,visible=true,knowledge,voice=createBubbleVoice({root,profile})}={}){
+export function attachScreenQuestion(electron,{win,profile,bundle,root,client,registration,serverTask,history,memory,vision,upgradeVision,fallbackVision,readTasks,readTraffic,readDeepSeekStep,checks,reminderRequest,requestRestart,localModel,interactionWork,transcription,openTranscript,threadOptions,log,emotion=()=>null,topics=()=>null,auditPending=()=>[],readQuestionCitation,resumeAudit,openNews,openStudy,xVideo,onForeground=()=>{},onRegistration=()=>{},search=searchPublicWeb,deepseekReply=writeDeepSeekReply,visible=true,knowledge,voice=createBubbleVoice({root,profile})}={}){
   const sessions=new WeakMap(),replyHistory=new WeakMap();
   const {ipcMain,screen,desktopCapturer}=electron;
   let panel=null,servicePromise=null,controller=null,busy=false,disposed=false,generation=0,panelHeight=260,state={state:'idle',text:'想问我什么？'};
@@ -101,6 +101,17 @@ export function attachScreenQuestion(electron,{win,profile,bundle,root,client,re
   queueMicrotask(()=>{if(!disposed)syncReminderEditNotice();});
   const pending=()=>edits?.hasPending()===true||auditPending().length>0;
   function notifyPending(){details?.panel?.webContents.send('conversation:pending-changed');panel?.webContents.send('screen-qa:pending-changed',pending());}
+  function settleKnowledgeQuestion(id,cardId){
+    if(nag?.id===id)hide();
+    if(threads?.get(id)?.closed!==null)return;
+    const text='这张知识卡已经收录。';
+    const extra={knowledgePrivate:true,knowledgeCard:cardId};
+    const pending=threads.pending(id).map(message=>message.id);
+    if(pending.length)threads.finish(id,pending,text,true,extra);
+    else threads.notice(id,text,extra,{closing:'这条疑问先收到这里。'});
+    details?.panel?.webContents.send('conversation:threads-changed',id);
+    if(panel&&ready&&threadId===id)publish(threadView(),generation);
+  }
   const threadReplies=threads&&createThreadReplies({store:threads,model:localModel,log,knowledge,engaged:id=>threadId===id&&Boolean(panel&&!panel.isDestroyed()),
     deepseekReply,
     updated(id){
@@ -117,7 +128,7 @@ export function attachScreenQuestion(electron,{win,profile,bundle,root,client,re
   });
   details=attachConversationDetails(electron,{root,profile,bundle,visible,history:records,memory,readTasks,readTraffic,
     readAiStep:id=>id.startsWith('deepseek-')?readDeepSeekStep?.(id):localModel?.readAiStep?.(id),checks,edits,auditPending,readQuestionCitation,
-    openTranscript:openTranscript??threadOptions?.openTranscript,xVideo,
+    openTranscript:openTranscript??threadOptions?.openTranscript,xVideo,knowledge,
     threads:threads&&{store:threads,questions:syncQuestionLines,open:id=>openThread(id),newLine:()=>openThread(null,{fresh:true}),
       note:(id,input)=>submitThread(id,input,false),retry:id=>threadReplies.run(id),openTranscript:openTranscript??threadOptions?.openTranscript},
     resumeAudit:async id=>{
@@ -127,7 +138,7 @@ export function attachScreenQuestion(electron,{win,profile,bundle,root,client,re
       return result?.deferred?'绯月正在忙，质问保留在这里。':result?.detail??result;
     },onReview:token=>{reviewedGroup=token;}});
   let latest=null,lastRequest=null,inputMode='auto',supplement='',chainActions=[],ready=false,idleDraft=null;
-  const service=()=>servicePromise??=(client?Promise.resolve(client):createScreenQuestionClient({profile,screen,memory,vision,upgradeVision,interactionWork,desktopCapturer:{
+  const service=()=>servicePromise??=(client?Promise.resolve(client):createScreenQuestionClient({profile,screen,memory,vision,upgradeVision,fallbackVision,interactionWork,desktopCapturer:{
     async getSources(options) {
       const target=panel;
       if(!target||target.isDestroyed())return await desktopCapturer.getSources(options);
@@ -238,10 +249,11 @@ export function attachScreenQuestion(electron,{win,profile,bundle,root,client,re
     if(!text||[...text].length>(route.kind==='registration'?6000:2000))throw Error('内容为空或超过字数限制');
     if(hasAttachment||route.kind==='restart'||known&&imageRequest(text,0))return {legacy:true};
     const handled=!reference&&line.kind==='ordinary'&&(route.kind!=='question'&&route.kind!=='direct'||known);
-    const knowledgePrivate=Boolean(knowledge&&!hasAttachment&&isKnowledgeFeedback(text));
+    const knowledgeQuestion=line.kind==='question'&&line.source?.sourceId?.startsWith('knowledge/');
+    const knowledgePrivate=Boolean(knowledgeQuestion||knowledge&&!hasAttachment&&isKnowledgeFeedback(text));
     const message=threads.submit(id,{messageId:args?.messageId,text,mode,handled:Boolean(handled&&!knowledgePrivate),reference,
       organize:!knowledgePrivate&&mode!=='direct',knowledgePrivate,
-      registration:Boolean(registrationText&&mode==='registration'),backgroundRegistration:Boolean(registrationText)});
+      registration:Boolean(!knowledgePrivate&&registrationText&&mode==='registration'),backgroundRegistration:Boolean(!knowledgePrivate&&registrationText)});
     if(foreground&&!['newsBriefing','study'].includes(route.kind))onForeground();
     if(organizationTimer){clearTimeout(organizationTimer);organizationTimer=null;}
     wakeOrganization();
@@ -714,6 +726,7 @@ export function attachScreenQuestion(electron,{win,profile,bundle,root,client,re
           onImage:async image=>{
             turn.image=image;pending.image=image;
             if(image.localMs!==undefined)timing.localMs+=image.localMs;
+            if(image.cloudMs!==undefined)timing.cloudMs+=image.cloudMs;
             await records.save({...turn,state:'waiting',text:image.reason??image.route});
           }};
         if(attachments?.length>1){
@@ -754,6 +767,7 @@ export function attachScreenQuestion(electron,{win,profile,bundle,root,client,re
           return offerRegistration(input,planned,fields,'待核对，尚未提交。');
         }
         const visual=withScreen||retry&&route.withScreen||options.image;
+        options.allowCloudVision=Boolean(visual&&route.kind==='question');
         const useTextWork=interactionWork&&!visual&&(!matchWeatherQuestion(userText)||options.document);
         let reply=await (useTextWork?answerWork(userText,options):retry?api.retryLast(options):withScreen?api.captureAndAsk(userText,options):api.askText(userText,options));
         signal.throwIfAborted();
@@ -1178,7 +1192,7 @@ export function attachScreenQuestion(electron,{win,profile,bundle,root,client,re
     void logTiming(timing,turn,'线上测试 · 多屏截图内容确认',result.state);
     return {result,turn};
   }
-  return {open,speak,showNag,notifyPending,askUser,openImage,testScreenQuestion,get inquiryPanel(){return inquiry.panel;},generateServerImage:images.generateServerImage,drawScene:(prompt,id)=>images.generateServerImage(prompt,id,true),openReview:(view=threads?'chat':'tasks')=>details.open(null,view),
+  return {open,speak,showNag,notifyPending,settleKnowledgeQuestion,askUser,openImage,testScreenQuestion,get inquiryPanel(){return inquiry.panel;},generateServerImage:images.generateServerImage,drawScene:(prompt,id)=>images.generateServerImage(prompt,id,true),openReview:(view=threads?'chat':'tasks')=>details.open(null,view),
     threadArchive:day=>threads?.archiveTurns(day)??[],
     openThreadReview:id=>{if(threads)syncQuestionLines();return details.open(null,threads?'chat':'pending',id);},
     openLog:()=>details.open(null,'log'),hide,abandon,

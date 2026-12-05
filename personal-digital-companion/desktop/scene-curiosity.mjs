@@ -8,6 +8,7 @@ import {fields} from './emotion-service.mjs';
 
 const word={type:'string',maxLength:320};
 const impulse=fields({choice:{enum:['observe','reflect','wait']},idea:word});
+const reflection=fields({choice:{enum:['reflect','wait']},idea:word});
 const expression=fields({action:{enum:['ask','share','quiet']},record:{enum:['diary','nag','none']},text:word,
   focus:word,drawing:word});
 const observeExpression=fields({seen:word,action:{enum:['ask','share','quiet']},record:{enum:['diary','nag','none']},text:word,
@@ -80,11 +81,12 @@ export function createSceneCuriosity({profile,memory,diary,model,vision,electron
     const last=await read(recent);
     const data={心情:context(),最近的念头:last?.text,你的实际回答:last?.reply};
     const analyze=(input,instruction,schema)=>model.memory(JSON.stringify(input),philosophy+instruction,schema,signal,{name:'scene-curiosity',version:'1'});
-    const first=await analyze(data,'自主决定是否想看一眼老公鼠标所在的屏幕、独自思考，或休息。idea写自己的好奇。',impulse);
+    const first=await analyze(data,vision?'自主决定是否想看一眼老公鼠标所在的屏幕、独自思考，或休息。idea写自己的好奇。':
+      '自主决定独自思考或休息。idea写自己的好奇。',vision?impulse:reflection);
     signal.throwIfAborted();
     if(first.choice==='wait'||!eligible())return {detail:'这次想安静一会儿'};
     let image,encoded,seen='',decision;
-    if(first.choice==='observe'){
+    if(first.choice==='observe'&&vision){
       const captured=await captureAllDisplays(electron.screen,electron.desktopCapturer,signal);
       image=captured[0];
       const allEncoded=captured.map(encodeImage);

@@ -4,13 +4,23 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {resetAgyResourceExhausted, stopAgyStandby} from '../../desktop/agy-cli-client.mjs';
-import {askBandaoJson, createLocalAi, requestBandao} from '../../desktop/ai-gateway.mjs';
+import {askBandaoJson, createCloudClient, createLocalAi, requestBandao} from '../../desktop/ai-gateway.mjs';
 
 const replySchema = {
   type: 'object',
   properties: {reply: {type: 'string', minLength: 1}},
   required: ['reply'],
   additionalProperties: false
+};
+
+const geminiStub = {
+  geminiReady: () => true,
+  geminiRequest: createCloudClient({
+    endpoint: 'https://gemini.fixture.invalid/v1/chat/completions',
+    keyName: 'gemini_aoxing_API_KEY',
+    codePrefix: 'GEMINI_',
+    defaults: {model: 'gemini-fixture'}
+  }).request
 };
 
 function setupKeysAndFetch(t, {bandaoKey = 'fixture-bandao', geminiKey = 'fixture-gemini', handler}) {
@@ -52,6 +62,7 @@ test('requestBandao 半岛 502 时先问 Gemini，Gemini 成功不调 AGY CLI', 
   const res = await requestBandao(
     {model: 'deepseek-v4.1-flash', reasoning_effort: 'low', messages: [{role: 'user', content: '你好'}]},
     {
+      ...geminiStub,
       purpose: '对话回复',
       agyReady: () => true,
       agyRun: async () => { agyCalled++; return {success: true, response: '不应走到 AGY'}; }
@@ -62,8 +73,8 @@ test('requestBandao 半岛 502 时先问 Gemini，Gemini 成功不调 AGY CLI', 
   assert.equal(calls.length, 2);
   assert.equal(calls[0].url, 'https://sub.bandaoapi.com/v1/chat/completions');
   assert.equal(calls[0].body.model, 'deepseek-v4.1-flash');
-  assert.equal(calls[1].url, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
-  assert.equal(calls[1].body.model, 'gemini-3.1-flash-lite');
+  assert.equal(calls[1].url, 'https://gemini.fixture.invalid/v1/chat/completions');
+  assert.equal(calls[1].body.model, 'gemini-fixture');
   assert.equal(calls[1].headers.authorization, 'Bearer fixture-gemini');
 });
 
@@ -82,6 +93,7 @@ test('requestBandao 半岛与 Gemini 均失败时再问 AGY CLI（支持 json_ob
   const res = await requestBandao(
     {response_format: {type: 'json_object'}, messages: [{role: 'system', content: '返回 JSON'}, {role: 'user', content: '测试'}]},
     {
+      ...geminiStub,
       purpose: '对话转录补拟',
       agyReady: () => true,
       agyRun: async ({prompt}) => {
@@ -95,9 +107,8 @@ test('requestBandao 半岛与 Gemini 均失败时再问 AGY CLI（支持 json_ob
   assert.deepEqual(res, {content: '{"ok":true}', finishReason: 'stop'});
 });
 
-test('requestBandao 未配置 Gemini 时跳过 Gemini 直接问 AGY CLI；全部失败保留半岛原始错误码', async t => {
+test('requestBandao 排除 Gemini 后直接用下一条兜底；全部失败保留半岛原始错误码', async t => {
   const calls = setupKeysAndFetch(t, {
-    geminiKey: null,
     handler: () => new Response('Bad Gateway', {status: 502})
   });
   let agyCalled = 0;
@@ -139,6 +150,7 @@ test('askBandaoJson 在半岛 502 或返回非 JSON 时依次兜底 Gemini → A
     }
   });
   const fromGemini = await askBandaoJson({
+    ...geminiStub,
     instruction: '回复用户',
     schema: replySchema,
     input: '你好',
@@ -157,6 +169,7 @@ test('askBandaoJson 在半岛 502 或返回非 JSON 时依次兜底 Gemini → A
     }
   });
   const fromAgy = await askBandaoJson({
+    ...geminiStub,
     instruction: '回复用户',
     schema: replySchema,
     input: '你好',
@@ -171,7 +184,7 @@ test('askBandaoJson 在半岛 502 或返回非 JSON 时依次兜底 Gemini → A
   assert.deepEqual(order, ['bandao', 'bandao', 'gemini', 'gemini', 'agy']);
 });
 
-test('防环：AGY 失败切半岛且半岛也 502 时，可由 Gemini 兜底，但绝不再回兜 AGY CLI', async t => {
+test('防环：AGY 失败切半岛且半岛也 502 时，不回兜 AGY CLI 或 Gemini API', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'agy-loop-guard-'));
   const script = join(dir, 'fail-agy.mjs');
   const countFile = join(dir, 'count.txt');
@@ -179,6 +192,7 @@ test('防环：AGY 失败切半岛且半岛也 502 时，可由 Gemini 兜底，
     script,
     `import {appendFileSync} from 'node:fs';
 if (process.argv.includes('--version')) { console.log('0.0.0-test'); process.exit(0); }
+if (process.argv[2] === 'models') { console.log('gemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)'); process.exit(0); }
 appendFileSync(${JSON.stringify(countFile)}, '1\\n');
 console.log(JSON.stringify({status: 'ERROR', error: 'TRANSIENT_FAILURE'}));
 process.exit(0);
@@ -202,39 +216,21 @@ process.exit(0);
     additionalProperties: false
   };
 
-  // 场景 1：AGY 失败 → 半岛 502 → Gemini 成功
   const calls = setupKeysAndFetch(t, {
-    handler: url => {
-      if (url.includes('sub.bandaoapi.com')) return new Response('Bad Gateway', {status: 502});
-      return Response.json({choices: [{finish_reason: 'stop', message: {content: JSON.stringify({answer: '是'})}}]});
-    }
+    handler: () => new Response('Bad Gateway', {status: 502})
   });
   const ai = createLocalAi({file: ':memory:', useAgy: true});
   t.after(() => ai.close());
-  const ok = await ai.memory('判断材料', '判断是否属实', verdictSchema, AbortSignal.timeout(5000), {
-    name: 'personal-conversation',
-    stage: 'explained'
-  });
-  assert.deepEqual(ok, {answer: '是'});
-  assert.equal(calls.length, 2);
-  const countAfterOk = (await readFile(countFile, 'utf8')).trim().split('\n').filter(Boolean).length;
-  assert.equal(countAfterOk, 1, 'AGY 只应被调用 1 次');
-
-  // 场景 2：AGY 失败 → 半岛 502 → Gemini 也 502，不得再次调用 AGY CLI
-  const ai2 = createLocalAi({file: ':memory:', useAgy: true});
-  t.after(() => ai2.close());
-  setupKeysAndFetch(t, {
-    handler: () => new Response('Bad Gateway', {status: 502})
-  });
   await assert.rejects(
-    ai2.memory('判断材料2', '判断是否属实', verdictSchema, AbortSignal.timeout(5000), {
+    ai.memory('判断材料', '判断是否属实', verdictSchema, AbortSignal.timeout(5000), {
       name: 'personal-conversation',
       stage: 'explained'
     }),
     {code: 'TRANSIENT_FAILURE'}
   );
+  assert.deepEqual(calls.map(call=>call.url),['https://sub.bandaoapi.com/v1/chat/completions']);
   const countAfterFail = (await readFile(countFile, 'utf8')).trim().split('\n').filter(Boolean).length;
-  assert.equal(countAfterFail, 2, '第二次请求 AGY 失败后不得被半岛再次回兜 AGY');
+  assert.equal(countAfterFail, 1, 'AGY 失败后不得被半岛再次回兜 AGY');
 });
 
 test('用户主动取消或缺少半岛密钥时不触发兜底', async t => {
@@ -291,6 +287,7 @@ test('兜底单步超时时自动中止并跳过到下一条兜底', async t => 
   const res = await requestBandao(
     {messages: [{role: 'user', content: '超时跳过测试'}]},
     {
+      ...geminiStub,
       timeoutMs: 40,
       agyReady: () => true,
       agyRun: async ({timeoutMs, signal}) => {
@@ -321,6 +318,7 @@ test('json_object 模式下 Gemini 返回非 JSON 时自动继续切 AGY CLI，�
   const res1 = await requestBandao(
     {response_format: {type: 'json_object'}, messages: [{role: 'user', content: '返回对象'}]},
     {
+      ...geminiStub,
       agyReady: () => true,
       agyRun: async () => {
         order.push('agy');
@@ -340,7 +338,7 @@ test('json_object 模式下 Gemini 返回非 JSON 时自动继续切 AGY CLI，�
   });
   const res2 = await requestBandao(
     {response_format: {type: 'json_object'}, messages: [{role: 'user', content: '返回对象'}]},
-    {agyReady: () => true, agyRun: async () => assert.fail('Gemini 已返回合法 JSON，不应再走 AGY')}
+    {...geminiStub, agyReady: () => true, agyRun: async () => assert.fail('Gemini 已返回合法 JSON，不应再走 AGY')}
   );
   assert.deepEqual(res2, {content: '{"from":"gemini"}', finishReason: 'stop'});
 });

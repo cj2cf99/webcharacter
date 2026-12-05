@@ -871,7 +871,7 @@ test('宿主：只认两个 X 视频窗口的主框架，剪贴板只返回 X �
     show(){} showInactive(){} focus(){} moveTop(){} isVisible(){return true;} setTitleBarOverlay(){} destroy(){this.destroyed=true;}
   }
   const electron={BrowserWindow,ipcMain:{handle:(n,f)=>handlers.set(n,f),removeHandler:n=>handlers.delete(n)},
-    shell:{openPath:async()=>'',showItemInFolder(){}},clipboard:{readText:()=>clip},dialog:{},safeStorage:null};
+    shell:{openPath:async()=>'',showItemInFolder(){}},clipboard:{readText:()=>clip,writeText:value=>{clip=value;}},dialog:{},safeStorage:null};
   const root=join(import.meta.dirname,'../..');
   const host=attachXVideo(electron,{root,bundle:base,profile:base,downloadRoot:join(base,'dl'),notify(){},visible:false});
   await host.openQuick();
@@ -879,8 +879,11 @@ test('宿主：只认两个 X 视频窗口的主框架，剪贴板只返回 X �
   for(const event of [{sender:{},senderFrame:{}},{sender:owner,senderFrame:{}}]){
     assert.throws(()=>handlers.get('x-video:snapshot')(event),/X 视频窗口/);
     assert.throws(()=>handlers.get('x-video:copy-path')(event,'any'),/X 视频窗口/);
+    assert.throws(()=>handlers.get('x-video:task')(event,'copy-link','any'),/X 视频窗口/);
   }
   assert.equal(handlers.get('x-video:clipboard')(trusted),'');
+  await assert.rejects(handlers.get('x-video:task')(trusted,'copy-link','missing-task'),/原始链接已不可用/);
+  assert.equal(clip,'hello','任务已移除时保留原剪贴板');
   clip='https://twitter.com/a/status/12?s=1';
   assert.equal(handlers.get('x-video:clipboard')(trusted),'https://x.com/a/status/12');
   await host.openManage('queue');

@@ -10,6 +10,7 @@ const answer=prompt=>{
   return /JSON Schema/.test(prompt)?JSON.stringify({answer:'是'}):'你好，第'+turn+'轮 pid'+process.pid;
 };
 if(args.includes('--version')){console.log('fake-1.0');process.exit(0);}
+if(args[0]==='models'){console.log('gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)');process.exit(0);}
 if(flag('--input-format')==='stream-json'){
   console.log(JSON.stringify({event:'init',conversation_id:'c-'+process.pid,init:{model:flag('--model')}}));
   createInterface({input:process.stdin}).on('line',line=>{

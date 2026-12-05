@@ -53,7 +53,7 @@ async function run(){
             conditions:[],dependsOn:[],missing:[],fieldSources:[]},
           {id:'reminder',type:'reminders.create',matterIds:['return-call'],params:{title:'给田中回信',content:'给田中回信。',deadline:reminderDay},
             conditions:[],dependsOn:[],missing:[],fieldSources:[]}],notes:[]};
-        return {issues:[]};
+        return {issues:[{target:'candidate',id:'exercise',kind:'missing',detail:'运动的具体距离'}]};
       });
     },close(){}};
   }else{
@@ -151,6 +151,7 @@ async function run(){
   assert.match(exercise.params.body,/^运动\n[\s\S]+\n❤️$/u);
   assert(await browser.executeJavaScript(`Array.from(document.querySelectorAll('#transcript-detail .transcript-text')).some(field=>field.textContent.endsWith(${JSON.stringify(exercise.params.body)}))`));
   if(mock){
+    browser.setBackgroundThrottling(false);
     inbox.panel.setSize(360,440);inbox.panel.setPosition(-6000,40);inbox.panel.showInactive();inbox.panel.setPosition(-6000,40);
     await delay(900);
     assert.equal(await browser.executeJavaScript('document.querySelectorAll("header.fy-titlebar").length'),1);
@@ -160,22 +161,47 @@ async function run(){
     }return true;})()`));
     const image=await browser.capturePage();assert(!image.isEmpty());
     writeFileSync(join(root,'output','transcription-review-'+theme+'.png'),image.toPNG());
-    await browser.executeJavaScript(`document.querySelector('input[data-type="hu-shi.exercise.create"]').closest('li').querySelector('.transcript-edit').click()`);
+    const exerciseBox=`document.querySelector('input[data-type="hu-shi.exercise.create"]')`;
+    assert(await browser.executeJavaScript(exerciseBox+'.disabled'));
+    await browser.executeJavaScript(exerciseBox+".closest('li').querySelector('.transcript-edit').click()");
     await wait(()=>browser.executeJavaScript("Boolean(document.querySelector('.transcript-editor textarea[name=body]'))"));
     assert(await browser.executeJavaScript("document.querySelector('#transcript-selected').disabled"));
     const width=await browser.executeJavaScript(`({viewport:innerWidth,right:document.querySelector('.transcript-editor').getBoundingClientRect().right})`);
     assert(width.right<=width.viewport,JSON.stringify(width));
+    assert(await browser.executeJavaScript(`(()=>{
+      const actions=document.querySelector('.transcript-editor .transcript-tools');
+      actions.scrollIntoView({block:'nearest'});
+      return getComputedStyle(actions.children[0]).backgroundColor!==getComputedStyle(actions.children[1]).backgroundColor;
+    })()`));
+    browser.invalidate();
+    await browser.executeJavaScript("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))");
     writeFileSync(join(root,'output','transcription-edit-'+theme+'.png'),(await browser.capturePage()).toPNG());
     await assert.rejects(transcription.edit({id:result.id,rowId:exercise.id,values:{type:'diaries.create'}}),/不支持的字段/);
     await assert.rejects(transcription.edit({id:result.id,rowId:exercise.id,values:{body:' '}}),/必填/);
-    await browser.executeJavaScript(`document.querySelector('.transcript-editor textarea[name=body]').value=${JSON.stringify(editedExercise)};document.querySelector('.transcript-editor').requestSubmit()`);
+    const saveLabel=explicit?'保存并确认已补充':'仅保存修改';
+    await browser.executeJavaScript(`document.querySelector('.transcript-editor textarea[name=body]').value=${JSON.stringify(editedExercise)};
+      [...document.querySelectorAll('.transcript-editor button')].find(button=>button.textContent===${JSON.stringify(saveLabel)}).click()`);
     await wait(()=>transcription.detail(result.id).result.rows.find(row=>row.id===exercise.id).params.body===editedExercise);
+    await wait(()=>browser.executeJavaScript("!document.querySelector('.transcript-editor')"));
+    assert.equal(await browser.executeJavaScript(exerciseBox+'.disabled'),!explicit);
+    assert.equal(await browser.executeJavaScript(exerciseBox+'.checked'),false);
     assert.deepEqual(requests,[],'保存修改时只写本机草稿');
     inbox.panel.destroy();await inbox.open();
     browser=inbox.panel.webContents;
     await wait(()=>browser.executeJavaScript("Boolean(document.querySelector('#transcript-items button'))"));
     await browser.executeJavaScript("document.querySelector('#transcript-items button').click()");
     await wait(()=>browser.executeJavaScript(`document.querySelector('#transcript-detail').textContent.includes('昨天跑了四公里')`));
+    assert.equal(await browser.executeJavaScript(exerciseBox+'.disabled'),!explicit,'重开保留补充状态');
+    if(!explicit){
+      await browser.executeJavaScript(exerciseBox+".closest('li').querySelector('.transcript-edit').click()");
+      await wait(()=>browser.executeJavaScript("Boolean(document.querySelector('.transcript-editor .primary'))"));
+      assert.equal(await browser.executeJavaScript("document.querySelector('.transcript-editor .primary').textContent"),'保存并确认已补充');
+      await browser.executeJavaScript("document.querySelector('.transcript-editor .primary').click()");
+      await wait(()=>browser.executeJavaScript(`!${exerciseBox}.disabled && !document.querySelector('.transcript-editor')`));
+      assert.equal(await browser.executeJavaScript(exerciseBox+'.checked'),false,'补齐后由用户勾选生成');
+    }
+    assert.equal(transcription.detail(result.id).state,'ready');
+    assert.deepEqual(requests,[],'单独确认已保存的补充不会发起登记请求');
     const reminder=transcription.detail(result.id).result.rows.find(row=>row.type==='reminders.create');
     assert.equal(reminder?.params.deadline,reminderDay);
     const openReminder=async()=>{
@@ -191,7 +217,9 @@ async function run(){
   }
   const selected=['hu-shi.exercise.create','reminders.create',...(mock?['diaries.create']:[])];
   if(mock)pauseSubmission=true;
-  await browser.executeJavaScript(`for(const box of document.querySelectorAll('#transcript-detail input[type=checkbox]')){box.checked=${JSON.stringify(selected)}.includes(box.dataset.type);box.dispatchEvent(new Event('change'));}document.querySelector('#transcript-selected').click()`);
+  await browser.executeJavaScript(`for(const box of document.querySelectorAll('#transcript-detail input[type=checkbox]')){
+    if(box.checked!==${JSON.stringify(selected)}.includes(box.dataset.type))box.click();
+  }document.querySelector('#transcript-selected').click()`);
   if(mock){
     await wait(()=>transcription.detail(result.id).state==='approved');
     await wait(()=>browser.executeJavaScript("!document.querySelector('#transcript-detail .transcript-edit')"));

@@ -59,6 +59,12 @@ export function attachXVideo(electron,{root,bundle,profile,downloadRoot,notify,v
     'check-update':async()=>{await core.checkVersion();return core.snapshot().update;},
     update:action=>core.decideUpdate(action),
     task:async(action,id,decision)=>{
+      if(action==='copy-link'){
+        const task=core.snapshot().tasks.find(task=>task.id===id);
+        if(!task?.url)throw Error('这条任务的原始链接已不可用。');
+        clipboard.writeText(task.url);
+        return {message:'已复制任务的原始链接'};
+      }
       if(action==='resume'||action==='resume-all'){
         const hasVideo=action==='resume-all'?core.snapshot().tasks.some(t=>t.state==='paused'&&t.kind!=='article')
           :core.snapshot().tasks.find(t=>t.id===id)?.kind!=='article';

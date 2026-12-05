@@ -54,13 +54,13 @@ test('借用：只保留最近 30 个结果', async () => {
   assert.equal(borrow.get('k5').state, 'done');
 });
 
-test('Gemini 客户端：aspectRatio 写入 imageConfig，未给时不带', async () => {
-  const bodies = [];
-  const fetcher = async (_u, init) => { bodies.push(JSON.parse(init.body)); return {ok: true, status: 200, text: async () => JSON.stringify({candidates: [{content: {parts: [{inlineData: {mimeType: 'image/png', data: 'AA=='}}]}}]})}; };
-  await requestGeminiImage({prompt: 'p', aspectRatio: '2:3', key: 'k', fetcher});
-  await requestGeminiImage({prompt: 'p', key: 'k', fetcher});
-  assert.deepEqual(bodies[0].generationConfig.imageConfig, {aspectRatio: '2:3'});
-  assert.equal(bodies[1].generationConfig.imageConfig, undefined);
+test('借用 Gemini 生图的失败回执带上停用原因', async () => {
+  const borrow = createBorrow({gemini: input => requestGeminiImage({...input, key: 'fixture-key',
+    fetcher: () => assert.fail('停用后不可发起请求')})});
+  borrow.submit({id: 'gemini-paused', channel: 'ai', kind: 'gemini-image', prompt: '生成一张图', aspectRatio: '2:3'});
+  const job = await until(() => borrow.get('gemini-paused')?.finished && borrow.get('gemini-paused'));
+  assert.equal(job.state, 'failed');
+  assert.equal(job.error, 'Gemini 暂时被排除，理由：扣费明显快于预期');
 });
 
 test('REST：/v1/borrow 鉴权、大请求体、202/200/404 与说明 v9', async () => {

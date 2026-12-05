@@ -14,6 +14,33 @@ import {checkEditConstraints,imageRequest,literalPlan} from '../../desktop/image
 import {attachmentRegistration,menuGuidance,validatePreview} from '../../desktop/interaction-skills.mjs';
 import {attachScreenQuestion,questionBounds} from '../../desktop/screen-question-host.mjs';
 import {conversationRoute} from '../../desktop/conversation-routing.mjs';
+import {createConversationThreads} from '../../desktop/conversation-threads.mjs';
+
+test('知识卡在知识库先确认时，原待确认对话同时收尾并保留本机回执',async t=>{
+  const f=fixture(),profile=await mkdtemp(join(tmpdir(),'feiyue-settle-knowledge-'));
+  const codec={isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>bytes.toString()};
+  const questions=[{id:'question-meat',source:'curiosity',source_id:'knowledge/meat/1',title:'肉肉',reason:'知识库 · 私论',
+    talk:[{who:'绯月',text:'这里的肉肉是什么意思？'},{who:'你',text:'我想补充场景。'}]}];
+  const root=join(import.meta.dirname,'../..');
+  const host=attachScreenQuestion({...f.electron,safeStorage:codec},{win:f.win,profile,history:f.history,bundle:join(root,'desktop'),root,
+    threadOptions:{questions:()=>questions}});
+  const view=createConversationThreads(profile,codec);
+  t.after(async()=>{host.close();view.close();await rm(profile,{recursive:true,force:true});});
+  await host.openThreadReview('question-meat');
+  assert.equal(view.get('question-meat').pending,1);
+  const event=f.event(host.details);
+  await f.handlers.get('conversation:read')(event,undefined,'chat',{category:'questions'});
+  await f.handlers.get('conversation:thread-note')(event,'question-meat',{text:'这里指家里的用法。'});
+  assert.equal(view.pending('question-meat').at(-1).knowledgePrivate,true);
+  assert.deepEqual(view.organizationLinks(),[]);
+  host.settleKnowledgeQuestion('question-meat','card-meat');
+  host.settleKnowledgeQuestion('question-meat','card-meat');
+  const saved=view.detail('question-meat');
+  assert.notEqual(saved.closed,null);
+  assert.equal(saved.pending,0);
+  assert.equal(saved.messages.filter(message=>message.knowledgeCard==='card-meat').length,1);
+  assert.equal(saved.messages.find(message=>message.who==='你').knowledgePrivate,true);
+});
 
 test('仅有效提交问答打断自主任务，开窗、空输入和阅读缓存新闻不打断',async t=>{
   const f=fixture();
@@ -170,6 +197,20 @@ test('附件登记核对同一份计划，放弃、旧令牌和重复确认都�
   assert.equal((await decide(second.reviewId,true)).state,'answer');
   assert.equal((await decide(second.reviewId,true)).state,'error');assert.deepEqual(writes,[plans[1]]);
 });
+test('问绯月的图片问答可兜底到半岛，同一张图片用于附件登记时留在本机',async t=>{
+  const f=fixture(),calls=[];
+  f.electron.nativeImage={createFromDataURL:()=>({isEmpty:()=>false,toJPEG:()=>Buffer.from([255,216,255])})};
+  const host=attachScreenQuestion(f.electron,{win:f.win,profile:'unused',history:f.history,bundle:'unused',root:join(import.meta.dirname,'../..'),
+    vision:async()=>({reason:'看不清'}),fallbackVision:async(question,image)=>{calls.push({question,image});return {text:'图中是会议日程'};},
+    registration:{preview:()=>assert.fail('本地未读出附件时先询问用户')}});
+  t.after(()=>host.close());await host.open();
+  const event=f.event(host.panel),attachment={name:'会议.jpg',kind:'image',data:'data:image/jpeg;base64,/9j/'};
+  const ask=text=>f.handlers.get('screen-qa:ask')(event,{text,attachment});
+  assert.equal((await ask('图中是什么？')).text,'图中是会议日程');
+  assert.equal(calls[0].image.mime_type,'image/jpeg');
+  assert.ok((await ask('把图里的会议记成提醒')).reviewId);
+  assert.equal(calls.length,1);
+});
 test('云端任务和服务器任务从问绯月按本机模板确认、创建、领取并回传',async t=>{
   const f=fixture(),db=openTestDatabase();initializeDatabase(db.sqlite);
   seedMockTask(db.sqlite,{type:'mock.unit',spec:{value:{type:'string',required:true}}});
@@ -260,7 +301,7 @@ test('气泡超时请求在查询中被拒绝，空闲关闭保留草稿且手�
 test('QH02：可信主frame才可提问；采集时保留原窗，回执只发文本，关闭清理',async()=>{
   const f=fixture(),archived=[];let calls=0,forgot=0,host;
   f.history.save=turn=>archived.push(turn);
-  const client={async captureAndAsk(q,{onState}){calls++;assert.equal(host.panel.visible,true);assert.equal(q,'问题');onState({state:'waiting',text:'正在看'});return {state:'answer',text:'答案'};},forget(){forgot++;}};
+  const client={async captureAndAsk(q,{onState,allowCloudVision}){calls++;assert.equal(host.panel.visible,true);assert.equal(q,'问题');assert.equal(allowCloudVision,true);onState({state:'waiting',text:'正在看'});return {state:'answer',text:'答案'};},forget(){forgot++;}};
   host=attachScreenQuestion(f.electron,{win:f.win,profile:'unused',history:f.history,bundle:'unused',root:'unused',client,
     transcription:{turn(){assert.fail('截图问答不能进入自动转录');},seal(){}}});
   await host.open();const panel=host.panel,e=f.event(panel);

@@ -14,16 +14,20 @@
     <div class="fy-seg">
       <button type="button" data-view="positive"><i class="mark mark-book" aria-hidden="true"></i><span>正向</span></button>
       <button type="button" data-view="negative"><i class="mark mark-rule" aria-hidden="true"></i><span>负向</span></button>
+      <button type="button" data-view="index"><i class="mark mark-search" aria-hidden="true"></i><span>索引</span></button>
+      <button type="button" data-view="hits"><i class="mark mark-note" aria-hidden="true"></i><span>命中</span></button>
+      <button type="button" data-view="activity"><i class="mark mark-search" aria-hidden="true"></i><span>查证</span></button>
       <button type="button" data-view="pending"><i class="mark mark-note" aria-hidden="true"></i><span>待我确认</span></button>
       <button type="button" data-view="backup"><i class="mark mark-box" aria-hidden="true"></i><span>备份</span></button>
     </div>
   </nav>
   <div id="toolbar" class="catalog-tools">
     <div class="catalog-search"><i class="mark mark-search" aria-hidden="true"></i>
-      <input id="search" type="search" aria-label="搜索知识标题或别名" placeholder="查找标题或别名">
+      <input id="search" type="search" aria-label="搜索知识标题或别称" placeholder="查找标题或别称">
     </div>
-    <select id="kind-filter" aria-label="待确认类型" hidden><option value="">全部</option><option value="positive">正向</option><option value="negative">负向</option></select>
+    <select id="kind-filter" aria-label="词条类型" hidden><option value="">全部</option><option value="positive">正向</option><option value="negative">负向</option></select>
     <button type="button" id="new" class="primary">新建</button>
+    <button type="button" id="research" hidden>指定查询</button>
   </div>
   <p id="status" class="fy-toast" role="status" hidden></p>
   <main id="content" class="fy-scroll" aria-busy="true"><p class="fy-empty">正在打开目录…</p></main>

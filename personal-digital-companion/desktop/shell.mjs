@@ -7,7 +7,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {dirname,resolve} from 'node:path';
 import {createInteractionWork} from './interaction-work.mjs';
 import {createAnimationMaker,createVoiceStudio,createVideoStudio} from './animation-maker.mjs';
-import {agyBorrow,requestGeminiImage,isBandaoConfigured,createVision,setCloudTaskAudit,setCloudFallbackLog,createLocalAi,createPrivateModel,desktopModelPath,readGpuLoad} from './ai-gateway.mjs';
+import {agyBorrow,requestGeminiImage,isBandaoConfigured,isBandaoVisionConfigured,cloudVision,createVision,setCloudTaskAudit,setCloudFallbackLog,createLocalAi,createPrivateModel,desktopModelPath,readGpuLoad} from './ai-gateway.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {readFile,stat} from 'node:fs/promises';
@@ -105,7 +105,7 @@ export async function startDesktop(electron,options={}){
   }}:archive;
   let taskThought=null,pollThought=null,memoryThought=null,lastThought='',localPool=null,localREST=null;
   let memoryResult=null,memoryResultTimer;
-  let cardResult=null,cardResultTimer;
+  let cardResult=null,cardResultTimer,knowledgeResult=null,knowledgeResultTimer;
   let privateChat,privatePanel,privateTimer,transcription;
   let modelExecuting=false,updatePollClock=()=>{};
   const tasks=options.tasks||await createDesktopTasks({profile,dialog:messages,memory,safeStorage:electron.safeStorage,onExecutionChange:()=>updatePollClock(),
@@ -182,7 +182,7 @@ export async function startDesktop(electron,options={}){
     updatePollClock();
     // 思考云标出正式工作与闲时工作。
     const label=(prefix,value)=>value&&{...value,title:prefix+value.title};
-    const thought=label('正式 · ',transcription?.active)??(work?null:label('正式 · ',privateChat?.active??localPool?.active??taskThought)??label('闲时 · ',memoryThought??memoryResult)??cardResult??pollThought);
+    const thought=label('正式 · ',transcription?.active)??(work?null:label('正式 · ',privateChat?.active??localPool?.active??taskThought)??knowledgeResult??label('闲时 · ',memoryThought??memoryResult)??cardResult??pollThought);
     const encoded=JSON.stringify(thought);
     if(force||lastThought!==encoded){
       lastThought=encoded;thoughtOverlay.set(thought);
@@ -437,7 +437,20 @@ export async function startDesktop(electron,options={}){
   };
   const newsPanel=attachNewsPanel(electron,{root,bundle,checks,model:localModel,compile:compileNews});
   const study=attachStudy(electron,{root,bundle,profile,model:localModel,connection:options.studyConnection,onForeground:interruptMemory});
-  const knowledge=attachKnowledge(electron,{profile,root,bundle,model:localModel,enabled:!options.benchmark});
+  const knowledge=attachKnowledge(electron,{profile,root,bundle,model:localModel,researchModel:wrapBackgroundModel(localModel),enabled:!options.benchmark,
+    search:options.knowledgeSearch,
+    onDraftSettled:(draftId,cardId)=>{
+      for(const id of nags?.resolveResearch(draftId)??[])screenQuestion.settleKnowledgeQuestion(id,cardId);
+    },
+    onForeground:()=>interruptMemory(true),onResearch:result=>nags?.enqueueResearch(result),notify:({card,curiosity,day,items})=>{
+      checks.upsertNotice({kind:'knowledge',targetId:day,title:'绯月 · 今日知识收录',
+        body:JSON.stringify(items.map(item=>({id:item.cardId,title:item.title})))});
+      knowledgeResult={title:'原来「'+card.body.title+'」是这样',stage:curiosity||card.body.definition};
+      clearTimeout(knowledgeResultTimer);
+      knowledgeResultTimer=setTimeout(()=>{knowledgeResult=null;syncActivity();},8000);
+      knowledgeResultTimer.unref?.();
+      syncActivity();
+    }});
   // 抽卡只提示暂停和高清完成；隔离资料目录的实例不碰系统“图片”文件夹。
   const cardDraw=attachCardDraw(electron,{root,bundle,profile,enabled:!options.benchmark,log:tasks.traffic?.write,
     pictureRoot:options.cardPictureRoot??(options.profile?resolve(options.profile,'card-draw-pictures'):undefined),
@@ -530,7 +543,8 @@ export async function startDesktop(electron,options={}){
       return n&&diary.questionCitation(n,true);
     },
     openNews:newsPanel.open,openStudy:study.open,xVideo,resumeAudit:resumeQuestion,onRegistration:()=>contextualAction('chat-registration'),serverTask,registration:tasks.registration,reminderRequest:tasks.weatherRequest,
-    memory,vision:memory&&(options.vision??createVision()),readTasks:memory?.readTasks??tasks.executor?.review.read,
+    memory,vision:options.vision??createVision(desktopModelPath(app,root)),fallbackVision:isBandaoVisionConfigured()?cloudVision():undefined,
+    readTasks:memory?.readTasks??tasks.executor?.review.read,
     readTraffic:tasks.traffic?.readPage,readDeepSeekStep:tasks.traffic?.readDeepSeekStep,client:options.screenQuestionClient,requestRestart,localModel,interactionWork,upgradeVision,log:tasks.traffic?.write});
   const weather=attachWeather(electron,{profile,bundle,root,service:options.weather,request:tasks.weatherRequest,background:!options.benchmark,recordCheck:checks.record,checks});
   const reminderReview=tasks.reminderReview?attachReminderReview(electron,{bundle,root,flow:tasks.reminderReview}):null;
@@ -552,7 +566,7 @@ export async function startDesktop(electron,options={}){
     }catch{void tasks.traffic?.write({direction:'local',route:'绯月情绪',stage:'本机情绪库未能打开，保留原资料'});}
     scenePanel=attachScenePanel(electron,{root,bundle,finish:(scene,answer)=>curiosity.finish(scene,answer)});
     curiosity=createSceneCuriosity({profile,memory,diary,model:backgroundModel,electron,
-      vision:options.vision??createVision(),show:scenePanel.show,draw:screenQuestion.drawScene,
+      show:scenePanel.show,draw:screenQuestion.drawScene,
       queueQuestion:async(scene,signal)=>{
         if(diary.nags().some(n=>n.source==='curiosity'&&n.source_id===scene.id))return true;
         const candidate={source:'curiosity',source_id:scene.id,title:scene.text,reason:'此刻所想',priority:2,
@@ -574,6 +588,14 @@ export async function startDesktop(electron,options={}){
       }});
     nags=createPersonalityNags({emotion,initiative,store:diary,knowledge,show:session=>screenQuestion.showNag(session),idle:()=>memoryIdle()&&roomForUnsolicitedPanel()&&win.isVisible(),canContinue:()=>!privateChat?.active&&!quitPending&&!work&&!localPool?.active&&!localPool?.pending().some(b=>b.state==='queued')&&
         !screenQuestion.hasOtherTask&&!tasks.activeCount()&&(!tasks.tasksIdle||tasks.tasksIdle({allowPendingRequests:true})),
+      researchRecords:async news=>{
+        const today=tokyoDate(Date.now()),yesterday=tokyoDate(Date.now()-86400000);
+        if(news)return [...checks.newsDiary(today),...checks.newsDiary(yesterday)].map(row=>row.text);
+        const turns=[...screenQuestion.threadArchive(today),...screenQuestion.threadArchive(yesterday)];
+        return [...turns.filter(turn=>!turn.direct&&!turn.localOnly&&!turn.knowledgePrivate&&!turn.image).slice(0,7).map(turn=>turn.question),
+          ...diary.pages(yesterday).slice(0,5).map(page=>page.body),
+          ...diary.nags().filter(n=>!n.localOnly).slice(0,4).map(n=>n.talk?.findLast(turn=>turn.who==='你')?.text)];
+      },
       onAnswered:async n=>{
         if(n.source==='topic'){
           await topics.answerRecovery(n.source_id,{text:n.talk.findLast(t=>t.who==='你')?.text});
@@ -1329,7 +1351,7 @@ export async function startDesktop(electron,options={}){
     taskInbox?.close();
     weather.close();
     knowledge.close();
-    clearTimeout(cardResultTimer);cardDraw.close();
+    clearTimeout(cardResultTimer);clearTimeout(knowledgeResultTimer);cardDraw.close();
     movement=null;ipcMain.removeListener('pc:runtime',onMovementRuntime);pcSettings.close();
     stopPoll();ipcMain.removeListener('desktop:sound-ready',soundReady);ipcMain.removeListener('desktop:sound-change',soundChange);ipcMain.removeListener('desktop:sound-preview',soundPreview);
     if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();

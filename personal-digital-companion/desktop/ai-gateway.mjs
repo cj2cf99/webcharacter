@@ -24,7 +24,7 @@ const nativeFetch=globalThis.fetch;
 export {readGpuLoad,desktopModelPath,testAgyCliPipeline};
 
 // ───────── 本机 AI 装配 ─────────
-// 半岛文字兜底：AGY CLI 访问失败（例如额度耗尽）时接管文字与结构化推理。
+// AGY CLI 访问失败时交给半岛处理文字或结构化推理，半岛失败即返回。
 function createBandaoFallback(){
   return async ({instruction,input,prompt,schema,signal,purpose})=>{
     if(!isBandaoConfigured())return {success:false,error:'DEEPSEEK_KEY_MISSING'};
@@ -36,14 +36,14 @@ function createBandaoFallback(){
           input:input??prompt??'',
           signal,
           purpose:purpose||'AGY 兜底',
-          allowAgyFallback:false
+          fallback:false
         });
         return {success:true,structuredOutput,response:JSON.stringify(structuredOutput),fallback:'bandao'};
       }
       const messages=instruction
         ?[{role:'system',content:instruction},{role:'user',content:String(input??prompt??'')}]
         :[{role:'user',content:String(prompt??input??'')}];
-      const {content}=await requestBandao({messages},{signal,purpose:purpose||'AGY 兜底',allowAgyFallback:false});
+      const {content}=await requestBandao({messages},{signal,purpose:purpose||'AGY 兜底',fallback:false});
       return {success:true,response:content,fallback:'bandao'};
     }catch(error){
       signal?.throwIfAborted?.();
@@ -123,8 +123,11 @@ export function createCloudClient({endpoint,keyName,codePrefix,defaults={}}){
   async function request(payload,{signal,timeoutMs=30000,fetcher=fetch,key=process.env[keyName],audit=taskAudit,purpose='模型调用',priority=1}={}){
     payload={...defaults,...payload};
     const secret=key?.trim();
-    const scrub=value=>!secret||value===undefined?value:JSON.parse(JSON.stringify(value,(_key,entry)=>
-      typeof entry==='string'?entry.replaceAll(secret,'[已隐藏 API 密钥]'):entry));
+    const scrub=value=>value===undefined?value:JSON.parse(JSON.stringify(value,(_key,entry)=>{
+      if(typeof entry!=='string')return entry;
+      if(entry.startsWith('data:image/jpeg;base64,'))return '[JPEG 图像已省略]';
+      return secret?entry.replaceAll(secret,'[已隐藏 API 密钥]'):entry;
+    }));
     let finish;
     try{
       finish=await audit?.({purpose,input:scrub(payload)});
@@ -199,21 +202,33 @@ export function createCloudClient({endpoint,keyName,codePrefix,defaults={}}){
 // ───────── 半岛文字（deepseek-v4.1-flash，低档思考；失败时依次兜底 Gemini → AGY CLI）─────────
 
 // 半岛中转站 deepseek-v4.1-flash，统一低档思考。错误码沿用 DEEPSEEK_ 前缀，调用方无需改动。
-const bandaoClient=createCloudClient({
-  endpoint:'https://sub.bandaoapi.com/v1/chat/completions',keyName:'bandao_api_key',codePrefix:'DEEPSEEK_',
+const bandaoProvider={
+  endpoint:'https://sub.bandaoapi.com/v1/chat/completions',codePrefix:'DEEPSEEK_',
   defaults:{model:'deepseek-v4.1-flash',reasoning_effort:'low'}
-});
+};
+const bandaoClient=createCloudClient({...bandaoProvider,keyName:'bandao_api_key'});
 export const isBandaoConfigured=bandaoClient.isConfigured;
+const bandaoVisionClient=createCloudClient({...bandaoProvider,keyName:'bandao_api_high_key'});
+export const isBandaoVisionConfigured=bandaoVisionClient.isConfigured;
 
 // ───────── Gemini 文字与视觉 ─────────
 
+const geminiApiExcluded=true;
+const geminiKeyName='gemini_aoxing_API_KEY';
+function requireGeminiApi(){
+  if(geminiApiExcluded)throw Object.assign(Error('Gemini 暂时被排除，理由：扣费明显快于预期'),{code:'GEMINI_EXCLUDED'});
+}
+
 // Google 官方 OpenAI 兼容端点，视觉使用 flash-lite，思考强度中档（2.5 系列已对新用户下线）。
 const geminiClient=createCloudClient({
-  endpoint:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',keyName:'gemini_aoxing_API_KEY',
+  endpoint:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',keyName:geminiKeyName,
   codePrefix:'GEMINI_',defaults:{model:'gemini-3.1-flash-lite',reasoning_effort:'medium'}
 });
-export const requestGemini=geminiClient.request;
-export const isGeminiConfigured=geminiClient.isConfigured;
+export async function requestGemini(payload,options){
+  requireGeminiApi();
+  return geminiClient.request(payload,options);
+}
+export const isGeminiConfigured=()=>!geminiApiExcluded&&geminiClient.isConfigured();
 
 const nonFallbackBandaoCodes=new Set(['DEEPSEEK_KEY_MISSING','DEEPSEEK_AUDIT_FAILED','DEEPSEEK_CANCELLED']);
 const canFallbackBandaoError=error=>!nonFallbackBandaoCodes.has(error?.code);
@@ -482,11 +497,11 @@ const deepseekClient=createCloudClient({
   defaults:{model:'deepseek-flash'}
 });
 
-// 顺序：AGY CLI → 半岛 → Gemini → DeepSeek 官方。某家返回通过 accept 的 JSON 即结束；访问失败或内容不合格换下一家，
+// 顺序：AGY CLI → 半岛 → DeepSeek 官方。某家返回通过 accept 的 JSON 即结束；访问失败或内容不合格换下一家，
 // 全部失败时报出各家原因。每家只试一次。
 export async function askOrderedJson({instruction,input,schema,accept,signal,purpose='AI 任务',maxTokens=4096,timeoutMs=150_000,
   log=cloudFallbackLog,agyRun=runAgyPrompt,agyReady=()=>isAgyInstalled()&&!isAgyResourceExhausted(),
-  bandaoRequest=bandaoClient.request,geminiRequest=requestGemini,deepseekRequest=deepseekClient.request}){
+  bandaoRequest=bandaoClient.request,deepseekRequest=deepseekClient.request}){
   const text=JSON.stringify(input);
   const chat=request=>async()=>{
     const {content,finishReason}=await request({response_format:{type:'json_object'},max_tokens:maxTokens,
@@ -501,7 +516,7 @@ export async function askOrderedJson({instruction,input,schema,accept,signal,pur
       if(!result?.success)throw Error(result?.error||'调用失败');
       return result.structuredOutput===undefined?result.response:JSON.stringify(result.structuredOutput);
     }],
-    ['半岛',chat(bandaoRequest)],['Gemini',chat(geminiRequest)],['DeepSeek',chat(deepseekRequest)],
+    ['半岛',chat(bandaoRequest)],['DeepSeek',chat(deepseekRequest)],
   ];
   const failures=[];
   for(const [provider,ask] of providers){
@@ -519,22 +534,24 @@ export async function askOrderedJson({instruction,input,schema,accept,signal,pur
   throw Error('生成失败。'+failures.join('；'));
 }
 
-// ───────── 视觉问答（AGY CLI 为主，Gemini 云端视觉为备用）─────────
+// ───────── 视觉问答 ─────────
 
-// 截图问答走 Gemini 云端视觉（便宜档 flash-lite）。签名与本机视觉一致：返回 {text} 或 {reason}。
-export function cloudVision({request=requestGemini}={}){
+// 半岛识图使用专用密钥，直接发送 JPEG，失败由问答入口处理。
+export function cloudVision({request=bandaoVisionClient.request}={}){
   return async (question,imageOrImages,signal,options={})=>{
+    signal?.throwIfAborted();
     const rejected=rejectCutoutQuestion(question);
     if(rejected)return {reason:rejected};
     const images=normalizeImageList(imageOrImages);
-    if(!images.length)return {reason:'未提供可识别的图片'};
+    if(!images.length||images.some(image=>image.mime_type!=='image/jpeg'||!image.data_base64))
+      return {reason:'未提供可识别的 JPEG 图片'};
     const schema=options?.schema;
     try{
       const system=schema?VISION_SYSTEM_PROMPT+'\n只输出符合以下 JSON Schema 的 JSON 对象，不附加说明：\n'+JSON.stringify(schema):VISION_SYSTEM_PROMPT;
       const {content,finishReason}=await request({temperature:0,max_tokens:schema?800:480,
         messages:[{role:'system',content:system},
-          {role:'user',content:[...images.map(image=>({type:'image_url',image_url:{url:'data:'+image.mime_type+';base64,'+image.data_base64}})),{type:'text',text:question}]}]
-      },{signal,timeoutMs:30000,purpose:'截图问答',priority:6});
+          {role:'user',content:[...images.map(image=>({type:'image_url',image_url:{url:'data:image/jpeg;base64,'+image.data_base64}})),{type:'text',text:question}]}]
+      },{signal,timeoutMs:30000,purpose:'半岛识图',priority:6});
       if(finishReason!=='stop')return {reason:'视觉模型未返回完整答案'};
       if(schema){
         const data=parseVisionJson(content);
@@ -543,7 +560,10 @@ export function cloudVision({request=requestGemini}={}){
       return normalizeVisionAnswer(content);
     }catch(error){
       signal?.throwIfAborted();
-      return {reason:error.code==='GEMINI_KEY_MISSING'?'未配置 gemini_aoxing_API_KEY':'云端视觉服务不可用或超时'};
+      const code=error?.code;
+      const reason=code==='DEEPSEEK_KEY_MISSING'?'半岛识图未配置专用密钥':code==='DEEPSEEK_TIMEOUT'?'半岛识图超时':
+        /^DEEPSEEK_HTTP_\d{3}$/u.test(code??'')?'半岛识图失败（HTTP '+code.slice(-3)+'）':'半岛识图服务不可用';
+      return {reason,code};
     }
   };
 }
@@ -565,20 +585,18 @@ export function agyVision({runAgy=runAgyPrompt,isAvailable=isAgyInstalled,tempDi
   };
 }
 
-// 桌面端默认视觉入口：优先使用本机 AGY CLI；未安装 AGY 且已配置 Gemini Key 时自动回退到云端视觉。
-export function createVision(options={}){
-  return agyVision({fallback:isGeminiConfigured()?cloudVision():undefined,...options});
-}
+// 桌面手动识图只启动离线模型。
+export {localVision as createVision} from './local-vision.mjs';
 
 // ───────── Gemini 生图 ─────────
 // Gemini 生图：官方 generateContent 原生接口（兼容层不支持图像模型）。文字加最多若干参考图，返回一张图。
-const keyName='gemini_aoxing_API_KEY';
 export const geminiImageModel='gemini-3.1-flash-image';
-export const isGeminiImageConfigured=()=>Boolean(process.env[keyName]?.trim());
+export const isGeminiImageConfigured=isGeminiConfigured;
 
 const fail=(code,message)=>Object.assign(Error(message??code),{code});
 
-export async function requestGeminiImage({prompt,images=[],aspectRatio,signal,timeoutMs=120_000,fetcher=fetch,key=process.env[keyName],model=geminiImageModel}){
+export async function requestGeminiImage({prompt,images=[],aspectRatio,signal,timeoutMs=120_000,fetcher=fetch,key=process.env[geminiKeyName],model=geminiImageModel}){
+  requireGeminiApi();
   const secret=key?.trim();
   if(!secret)throw fail('GEMINI_KEY_MISSING','未配置 gemini_aoxing_API_KEY');
   const deadline=AbortSignal.timeout(capTimeoutMs(timeoutMs,120_000));

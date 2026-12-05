@@ -190,7 +190,9 @@ function pendingRow(task,index,order){
   const main=element('div','pending-main'),title=element('div','pending-title'),name=element('strong','',(task.kind==='article'?'📄 ':'')+task.name);
   name.title=task.name;title.append(name,element('span','fy-chip',label));
   const sub=element('div','pending-sub');
-  sub.append(element('span','',target(task.url)));
+  const source=element('span','task-source',target(task.url));
+  source.title=task.url;
+  sub.append(source);
   if(task.progress>0){
     const bar=element('span','mini-bar'),fill=element('i');fill.style.setProperty('--pct',Math.floor(task.progress)+'%');
     bar.append(fill);sub.append(bar,element('span','',`${task.kind==='article'?'进度':'断点'} ${Math.floor(task.progress)}%`));
@@ -199,6 +201,15 @@ function pendingRow(task,index,order){
   if(task.error){const error=element('p','pending-error fy-clamp',task.error);error.title=task.error;main.append(error);}
   const actions=element('div','pending-actions');
   const span=task.kind==='article'?'3 分钟':'1 小时';
+  if(task.state==='failed'){
+    const copy=button('复制链接','btn-copy-link',act(async()=>{
+      const result=await api.task('copy-link',task.id);
+      copy.textContent='复制成功';
+      setTimeout(()=>{copy.textContent='复制链接';},1500);
+      return result;
+    }),'复制链接 · '+task.name);
+    actions.append(copy);
+  }
   if(task.state==='paused'||task.state==='failed')actions.append(button(task.state==='failed'?'↻ 重试':'▶ 继续','',act(()=>resume('resume',task.id)),
     task.low?`以最低优先级继续，重新计时 ${span}`:(task.kind==='article'?'重新抓取':'从断点继续')));
   if(task.state==='queued')actions.append(button('⏸','',act(()=>api.task('pause',task.id)),'暂停'));

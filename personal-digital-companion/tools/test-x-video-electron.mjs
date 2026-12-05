@@ -80,6 +80,10 @@ async function main(){
   let history;
   const checks=createReminderChecks({profile,isBusy:()=>false,changed:()=>history?.panel?.webContents.send('conversation:checks-changed')});
   const fixtureImage='https://pbs.twimg.com/media/ArticleIllustration?format=jpg&name=small';
+  const oldArticle={id:'saved-article',kind:'article',url:'https://x.com/i/article/1890000000012',name:'此前失败的文章',
+    state:'failed',error:'文章读取失败',enqueuedAt:1,low:false,progress:0};
+  mkdirSync(join(profile,'x-video'),{recursive:true});
+  writeFileSync(join(profile,'x-video','state.json'),JSON.stringify({tasks:[oldArticle],library:[]}));
   const host=attachXVideo(runtime,{root,bundle,profile,downloadRoot:dl,notify:notice=>checks.upsertNotice(notice),
     overrides:{spawn,kill,tools:()=>({ytDlp:'fake-yt-dlp',ffmpeg:'fake-ffmpeg'}),
       fetcher:async url=>url.startsWith('https://pbs.twimg.com/media/')?new Response(picture(2)):Response.json({tag_name:latest}),
@@ -148,7 +152,7 @@ async function main(){
     const running=()=>core.snapshot().tasks.filter(task=>task.state==='running');
     downloads.find(row=>row.url.endsWith('/555')).progress(64);
     downloads.find(row=>row.url===link(12)).fail('ERROR: [twitter] 1: NSFW tweet requires authentication. Use --cookies');
-    await until(()=>core.snapshot().tasks.some(task=>task.state==='failed')&&running().length===3,'失败后补位');
+    await until(()=>core.snapshot().tasks.some(task=>task.url===link(12)&&task.state==='failed')&&running().length===3,'失败后补位');
     core.taskAction('pause',running()[2].id);
     await until(()=>running().length===3,'暂停后补位');
     for(const [i,task] of running().entries())downloads.filter(row=>row.url===task.url).at(-1).progress([64,86,31][i]);
@@ -179,6 +183,7 @@ async function main(){
           if(tab==='library')await until(()=>m("document.querySelector('#library .vcard img')?.naturalWidth>0"),'缩略图');
           await wait(250);
           await layout(manage,`${tab} ${label} ${theme}`);
+          if(tab==='queue'&&label==='narrow')await m("document.querySelector('#pending .btn-copy-link').scrollIntoView({block:'center'})");
           await shot(`${tab}-${label}-${theme}`,manage);
         }
         await layout(quick,`quick ${label} ${theme}`);
@@ -191,8 +196,23 @@ async function main(){
     await until(async()=>await m("document.querySelectorAll('.lane.busy').length")===3,'3 路通道');
     assert.match(await m("document.querySelector('.lane.busy .lane-pct').textContent"),/^\d+%$/);
     assert.match(await m("document.querySelector('.lane.busy .lane-time').textContent"),/^\d+m \/ 60m$/);
-    assert.equal(await m("[...document.querySelectorAll('#pending .fy-chip')].some(n=>n.textContent.includes('失败'))"),true);
-    assert.match(await m("document.querySelector('.pending-error').textContent"),/需要登录/);
+    const failed=core.snapshot().tasks.filter(task=>task.state==='failed');
+    assert.deepEqual(failed.map(task=>task.url).sort(),[link(12),oldArticle.url].sort());
+    assert.match(failed.find(task=>task.url===link(12)).error,/需要登录/);
+    assert.equal(await m("document.querySelectorAll('#pending .btn-copy-link').length"),failed.length);
+    const startsBeforeCopy=downloads.length;
+    for(const task of failed){
+      const row=`[...document.querySelectorAll('#pending .pending-row')].find(row=>row.querySelector('strong').title===${JSON.stringify(task.name)})`;
+      assert.match(await m(`${row}.querySelector('.fy-chip').textContent`),/失败/);
+      assert.equal(await m(`${row}.querySelector('.pending-error').textContent`),task.error);
+      assert.equal(await m(`${row}.querySelector('.task-source').title`),task.url);
+      await m(`${row}.querySelector('.btn-copy-link').click()`);
+      await until(()=>clipboardText===task.url,'复制所选任务的完整原始链接');
+      await until(()=>m(`${row}.querySelector('.btn-copy-link').textContent==='复制成功'`),'失败行就地反馈');
+      await until(()=>m("document.getElementById('toast').textContent==='已复制任务的原始链接'"),'复制成功提示');
+      assert.equal(core.snapshot().tasks.find(item=>item.id===task.id)?.state,'failed');
+    }
+    assert.equal(downloads.length,startsBeforeCopy,'复制不启动下载');
     const target=running()[0];
     downloads.filter(row=>row.url===target.url).at(-1).progress(91);
     await until(async()=>parseInt(await m(`document.querySelector('.lane[data-id="${target.id}"] .lane-pct').textContent`))>=80,'进度刷新');

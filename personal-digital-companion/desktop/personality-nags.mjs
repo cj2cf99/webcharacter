@@ -38,7 +38,7 @@ function diaryCitationLines(reading){
   }).map(line=>line.trim()).filter(Boolean);
 }
 
-export function createPersonalityNags({store,emotion,initiative,show,idle,canContinue=()=>true,notify=()=>{},changed=()=>{},onAnswered,questionImage,knowledge,now=Date.now,random=Math.random}){
+export function createPersonalityNags({store,emotion,initiative,show,idle,canContinue=()=>true,notify=()=>{},changed=()=>{},onAnswered,questionImage,knowledge,researchRecords,now=Date.now,random=Math.random}){
   let active=null,syncJob=null,stopped=false,working=false;
   const lifetime=new AbortController();
   const pendingQuestions=()=>store.nags().filter(isPendingQuestion)
@@ -189,6 +189,7 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
   }
   function finish(n,status){
     n.status=status;
+    if(status==='用户结束'&&n.knowledgeDraft)knowledge?.research?.exclude(n.title);
     if(status==='用户结束')talk(n,'结束记录','老公闷闷的不理我了');
     if(status==='回合结束'){
       if(n.next)n.remaining=n.next;
@@ -259,16 +260,37 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
   }
   async function assessReply(n,text,signal,thread){
     const result=await knowledge?.inspect({text:n.next||n.title,scope:'active',signal,learn:false,priority:thread?.priority??6,
+      ephemeral:n.localOnly&&!n.knowledgeDraft,
       context:{事项:n.title,用户答复:text,现场:n.localContext,同线依据:thread?.context}});
     if(result?.private){n.localOnly=true;save(n);}
     return result;
   }
   async function prepareQuestion(source,prompt,signal,context){
     const result=await knowledge?.inspect({text:prompt,signal,source:'question/'+source.source+'/'+source.source_id,scope:'active',
-      context:{主题:source.title,原因:source.reason,局部事实:source.localContext,依据:context},learn:!source.localOnly,priority:3});
+      context:{主题:source.title,原因:source.reason,局部事实:source.localContext,依据:context},learn:!source.localOnly,
+      ephemeral:source.localOnly,priority:3});
     if(result?.state==='apply')return 'resolved';
     if(['unavailable','conflict'].includes(result?.state))return 'deferred';
     return 'ask';
+  }
+  function enqueueResearch(result){
+    if(!result?.id||result.clueOnly||pendingQuestions().some(n=>n.knowledgeDraft===result.id))return false;
+    const prompt=[result.question,result.clue&&'公开资料提到：'+result.clue].filter(Boolean).join(' ').replace(/[\r\n]+/gu,' ');
+    return enqueue({source:'curiosity',source_id:'knowledge/'+result.id+'/'+result.revision,title:result.term,reason:'知识库 · 私论',
+      knowledgeDraft:result.id,knowledgeClue:result.clue,localContext:result.context,localOnly:true},{prompt,mood:'好奇'});
+  }
+  async function learnInIdle(signal){
+    if(!researchRecords||!knowledge?.research||!canContinue())return null;
+    for(const news of [false,true]){
+      const result=await knowledge.research.discover({records:await researchRecords(news),news,signal});
+      if(result.state==='saved')return {detail:'已收录通论 · '+result.text};
+      if(result.state==='pending'){
+        enqueueResearch(result);
+        return {detail:result.text};
+      }
+      if(result.state==='failed'||result.state==='busy')return null;
+    }
+    return null;
   }
   function remind(added=false){
     const queue=pendingQuestions(),preferred=queue[0];
@@ -319,6 +341,8 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
       progress({stage:'核对待续事项'});
       try{await store.refresh?.(signal);}catch{signal.throwIfAborted();}
       if(pendingQuestions().length>=pendingLimit)return {detail:remind()};
+      const learned=await learnInIdle(signal);
+      if(learned)return learned;
       let pool=[];
       try{pool=await candidates(signal);}catch(error){signal.throwIfAborted();if(!initiative&&!pending())throw error;}
       const candidate=pickCandidate(pool);
@@ -400,6 +424,11 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
       session.replySource=null;
       if(correction)return correction;
       talk(n,'你',text);save(n);
+      if(n.knowledgeDraft){
+        const result=await answerResearch(n,session.controller.signal);
+        if(result.done)active=null;
+        return {text:result.text,done:result.done,finished:result.done};
+      }
       if(n.source==='topic'){
         const result=await completeTopic(n,session.controller.signal);
         active=null;return {text:result,done:true,finished:true};
@@ -430,6 +459,19 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
     return next&&!n.talk.some(t=>t.who==='绯月'&&sameQuestion(t.text,next))?next:'';
   }
   function setFollowUp(n,next){n.next=next;n.questions++;n.turns++;talk(n,'绯月',next);}
+  async function answerResearch(n,signal,stillLatest){
+    const result=await knowledge.research.answer(n,signal,stillLatest);
+    signal?.throwIfAborted();
+    if(!result)return null;
+    if(result.done){
+      talk(n,'绯月',result.text);
+      n.next='';finish(n,'回合结束');
+    }else{
+      setFollowUp(n,result.text.replace(/[\r\n]+/gu,' '));
+      save(n);
+    }
+    return result;
+  }
   async function completeTopic(n,signal){
     await complete(n,'已解释',signal);
     return '线索已记下，我会继续整理专题。';
@@ -461,6 +503,12 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
       talk(n,'你',cleaned);n.talk.at(-1).threadMessage=key;save(n);
     }
     const receipt=reply=>{(n.localThreadReceipts??={})[key]=reply;save(n);return reply;};
+    if(n.knowledgeDraft){
+      const result=await answerResearch(n,signal,stillLatest);
+      if(!isOpen())return;
+      if(!result)return receipt({reply:'我把这句和你刚补充的说明一起整理。',next:'回应',extra:{knowledgePrivate:true}});
+      return receipt({reply:result.text,next:result.done?'结束':'追问',extra:{knowledgePrivate:true}});
+    }
     if(n.source==='audit'){
       const outcome=await audit.threadAnswer(n,signal,priority,stillLatest,context,isOpen,currentPriority);
       if(!outcome||!isOpen())return;
@@ -511,7 +559,12 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
     n.next='';
     finish(n,'回合结束');
   }
-  return {assessPending,prepareQuestion,poll,pollAudit,resume,enqueue,remind,recoverAudit:audit.recover,pending,pendingQuestions,threadAnswer,threadEnd,threadResolved,flush:sync,async close(){
+  function resolveResearch(id){
+    const questions=pendingQuestions().filter(n=>n.knowledgeDraft===id);
+    for(const n of questions)threadResolved(n.id);
+    return questions.map(n=>n.id);
+  }
+  return {assessPending,prepareQuestion,poll,pollAudit,resume,enqueue,enqueueResearch,resolveResearch,remind,recoverAudit:audit.recover,pending,pendingQuestions,threadAnswer,threadEnd,threadResolved,flush:sync,async close(){
     audit.close();active?.leave('interrupted');stopped=true;lifetime.abort();await syncJob;
   }};
 }

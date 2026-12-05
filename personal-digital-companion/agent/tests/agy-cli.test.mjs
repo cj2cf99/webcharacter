@@ -89,9 +89,10 @@ describe('AGY CLI 本地推理替代模块测试', () => {
     writeFileSync(script, `
 import {appendFileSync, readFileSync} from 'node:fs';
 import {createInterface} from 'node:readline';
+const args = process.argv.slice(2);
+if (args[0] === 'models') { console.log('gemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)'); process.exit(0); }
 appendFileSync(${JSON.stringify(countFile)}, '1\\n');
 const mode = readFileSync(${JSON.stringify(modeFile)}, 'utf8').trim();
-const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('test-1.0'); process.exit(0); }
 if (args.includes('stream-json')) {
   console.log(JSON.stringify({event: 'init', conversation_id: 'c1'}));

@@ -29,7 +29,7 @@ for (const name of [
   '009-chain-submissions.sql','010-temporary-chain-positions.sql','011-temporary-registration.sql',
   '012-registration-ai-preference.sql','013-ai-route-cooldown.sql','014-pc-dispatch.sql','015-serial-pc.sql','016-personality-memory.sql',
 ]) await copy(join(source,'agent/migrations',name), join(vendor,'agent/migrations',name));
-for (const name of ['tasklist-hu-shi.sql','tasklist-registration.sql','tasklist-pc.sql']) {
+for (const name of ['tasklist-hu-shi.sql','tasklist-registration.sql','tasklist-pc.sql','tasklist-x-download.sql']) {
   await copy(join(source,'agent/seeds',name), join(vendor,'agent/seeds',name));
 }
 for (const name of ['registration-ai.mjs','refusal-response.mjs','registration-data.mjs','record-photo.mjs','chain-page.mjs','memory-page.mjs','memory-route.mjs','memory-reader.mjs','memory-expenses.mjs','memory-sources.mjs','task-workspace-routes.mjs','reminder-edits.mjs','reminder-review.mjs']) {

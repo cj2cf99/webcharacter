@@ -5,7 +5,7 @@ import {tokyoDay} from './conversation-history.mjs';
 import {createPanelWindow,showPanel} from './panel-window.mjs';
 import {readTaskReviews} from './personality-diary.mjs';
 
-export function attachConversationDetails(electron,{root,profile,bundle,history,memory,readTasks,readTraffic,readAiStep,checks,edits,auditPending=()=>[],readQuestionCitation,resumeAudit,visible,onReview,threads,openTranscript,xVideo}) {
+export function attachConversationDetails(electron,{root,profile,bundle,history,memory,readTasks,readTraffic,readAiStep,checks,edits,auditPending=()=>[],readQuestionCitation,resumeAudit,visible,onReview,threads,openTranscript,xVideo,knowledge}) {
   const {ipcMain,shell}=electron;
   let initialView='chat';
   let panel=null, selection=null, selectedThread=null, shownSources=new Set(), loading=null;
@@ -147,9 +147,13 @@ export function attachConversationDetails(electron,{root,profile,bundle,history,
     if(!trusted(event)||!checks)throw Error('仅复盘窗口可标记提醒');
     checks.markRead(id);
   });
-  ipcMain.handle('conversation:notice-open',(event,id)=>{
+  ipcMain.handle('conversation:notice-open',(event,id,target)=>{
     if(!trusted(event)||!Number.isSafeInteger(id)||!shownNotices.has(id))throw Error('请从当前提醒列表打开');
     const notice=shownNotices.get(id);
+    if(notice.kind==='knowledge'){
+      if(!JSON.parse(notice.body).some(item=>item.id===target))throw Error('请从当前提醒打开词条');
+      return knowledge?.open(target);
+    }
     if(notice.kind==='x-download-alert'){
       if(!xVideo)throw Error('X 视频管理暂不可用');
       return xVideo.openManage('queue');

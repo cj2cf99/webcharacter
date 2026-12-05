@@ -14,7 +14,7 @@ test('只有 ai-gateway 装配本机模型，业务模块不直接 import 模型
 });
 
 test('AI 端点和密钥变量只出现在 ai-gateway',()=>{
-  const pattern=/api\.deepseek\.com|sub\.bandaoapi\.com|generativelanguage\.googleapis\.com|bandao_api_key|gemini_aoxing_API_KEY|DEEPSEEK_API_KEY/;
+  const pattern=/api\.deepseek\.com|sub\.bandaoapi\.com|generativelanguage\.googleapis\.com|bandao_api_(?:high_)?key|gemini_aoxing_API_KEY|DEEPSEEK_API_KEY/;
   const bad=files.filter(({name,text})=>name!=='ai-gateway.mjs'&&pattern.test(text.replace(/\/\/[^\n]*/g,'')));
   assert.deepEqual(bad.map(f=>f.name),[]);
 });

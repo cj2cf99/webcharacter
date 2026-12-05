@@ -4,11 +4,11 @@ import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createImageTasks} from '../../desktop/image-tasks.mjs';
-import {requestGeminiImage,imageSize} from '../../desktop/ai-gateway.mjs';
+import {isGeminiImageConfigured,requestGeminiImage} from '../../desktop/ai-gateway.mjs';
 
 const png=Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452','hex'),Buffer.from([0,0,0,8,0,0,0,6]),Buffer.alloc(8)]);
 
-async function setup(t,{generate,gemini=true,local={}}={}){
+async function setup(t,{generate,geminiEnabled=()=>true,local={}}={}){
   const profile=await mkdtemp(join(tmpdir(),'feiyue-image-gemini-'));
   t.after(()=>rm(profile,{recursive:true,force:true}));
   const calls=[],finished=Promise.withResolvers(),logs=[];
@@ -22,7 +22,7 @@ async function setup(t,{generate,gemini=true,local={}}={}){
     throw Error('未预期的调用 '+args[0]);
   };
   const tasks=createImageTasks({root:'unused',profile,interactionWork:()=>assert.fail('单操作无需编排'),runPython,
-    generateImage:generate,geminiEnabled:()=>gemini,log:event=>logs.push(event),onFinish:row=>finished.resolve(row)});
+    generateImage:generate,geminiEnabled,log:event=>logs.push(event),onFinish:row=>finished.resolve(row)});
   t.after(()=>tasks.close());
   return {tasks,calls,logs,finished:finished.promise};
 }
@@ -70,23 +70,22 @@ test('Gemini 两次失败且本地不可用时任务失败并写明两处原因'
   assert.equal(row.state,'failed');assert.match(row.text,/连续失败 2 次.*本地 ComfyUI 不可用/u);
 });
 
-test('未配置 Gemini 时直接走本地 ComfyUI',async t=>{
-  const {tasks,calls,finished}=await setup(t,{gemini:false,generate:()=>assert.fail('不应调用 Gemini')});
+test('配置 Key 时，正式的停用策略也让生图直接走本地 ComfyUI',async t=>{
+  const key=process.env.gemini_aoxing_API_KEY;
+  process.env.gemini_aoxing_API_KEY='fixture-key';
+  t.after(()=>{
+    if(key===undefined)delete process.env.gemini_aoxing_API_KEY;
+    else process.env.gemini_aoxing_API_KEY=key;
+  });
+  const {tasks,calls,finished}=await setup(t,{geminiEnabled:isGeminiImageConfigured,generate:()=>assert.fail('不应调用 Gemini')});
   const queued=await tasks.submit('画一只猫',[],{});
   assert.doesNotMatch(queued.text,/Gemini/);
   assert.equal((await finished).state,'done');assert.ok(calls.includes('submit'));
 });
 
-test('Gemini 客户端用原生接口发送文字和参考图，无图时报 GEMINI_NO_IMAGE',async()=>{
-  let seen;
-  const fetcher=content=>async(url,init)=>{seen={url,key:init.headers['x-goog-api-key'],body:JSON.parse(init.body)};
-    return Response.json({candidates:[{content:{parts:content},finishReason:'STOP'}]});};
-  const image=await requestGeminiImage({prompt:'猫',images:[{mime:'image/png',bytes:png}],key:'k',
-    fetcher:fetcher([{inlineData:{mimeType:'image/png',data:png.toString('base64')}}])});
-  assert.equal(seen.url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent');
-  assert.equal(seen.key,'k');assert.equal(seen.body.contents[0].parts[0].text,'猫');
-  assert.equal(seen.body.contents[0].parts[1].inlineData.mimeType,'image/png');
-  assert.deepEqual(image.bytes,png);assert.deepEqual(imageSize(png),{width:8,height:6});
-  await assert.rejects(requestGeminiImage({prompt:'猫',key:'k',fetcher:fetcher([{text:'无法生成'}])}),{code:'GEMINI_NO_IMAGE'});
-  await assert.rejects(requestGeminiImage({prompt:'猫',key:'',fetcher:fetcher([])}),{code:'GEMINI_KEY_MISSING'});
+test('Gemini 原生生图在发请求前返回同一停用原因',async()=>{
+  const input={prompt:'猫',images:[{mime:'image/png',bytes:png}],fetcher:()=>assert.fail('停用后不可发起请求')};
+  const error={code:'GEMINI_EXCLUDED',message:'Gemini 暂时被排除，理由：扣费明显快于预期'};
+  await assert.rejects(requestGeminiImage({...input,key:'fixture-key'}),error);
+  await assert.rejects(requestGeminiImage({...input,key:''}),error);
 });

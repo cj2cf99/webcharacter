@@ -160,7 +160,7 @@ export function createAgyVision({
   runAgy,
   isAvailable,
   tempDir,
-  model = 'gemini-3.8-flash-low',
+  model,
   timeoutMs = 30_000,
   fallback
 } = {}) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {runAgyPrompt,startAgyStandby,stopAgyStandby,agyStandbyReady} from '../../desktop/agy-cli-client.mjs';
+import {createAgyConversation,runAgyIsolated,runAgyPrompt,selectAgyLightMedium,startAgyStandby,stopAgyStandby,agyStandbyReady} from '../../desktop/agy-cli-client.mjs';
 import {createAgyCliModel} from '../../desktop/agy-local-model.mjs';
 
 const fake=join(import.meta.dirname,'fixtures/fake-agy.mjs');
@@ -23,6 +23,69 @@ test('未开启待命时每次冷启动，结构化输出走 --json-schema',asyn
   const result=await runAgyPrompt({prompt:'问',schema,timeoutMs:20000});
   assert.equal(result.success,true);assert.equal(result.warm,undefined);
   assert.deepEqual(result.structuredOutput,{answer:'是'});
+});
+
+test('从 CLI 清单自动选轻量中度，型号退役时刷新清单并重跑一次', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-model-rotation-'));
+  const script = join(dir, 'agy-models.mjs');
+  const state = join(dir, 'state.txt');
+  const queries = join(dir, 'queries.txt');
+  const previous = process.env.FEIYUE_AGY_PATH;
+  process.env.FEIYUE_AGY_PATH = script;
+  t.after(() => {
+    stopAgyStandby();
+    if (previous === undefined) delete process.env.FEIYUE_AGY_PATH;
+    else process.env.FEIYUE_AGY_PATH = previous;
+    rmSync(dir, {recursive: true, force: true});
+  });
+  const hydrogen = 'gemini-4-hydrogen-medium';
+  const successor = 'gemini-5-lite-medium';
+  const newest = 'gemini-6-flash-medium';
+  writeFileSync(state, 'current');
+  writeFileSync(script, `
+import {appendFileSync, readFileSync} from 'node:fs';
+const phase = readFileSync(${JSON.stringify(state)}, 'utf8');
+const args = process.argv.slice(2);
+if (args[0] === 'models') {
+  appendFileSync(${JSON.stringify(queries)}, 'models\\n');
+  console.log('gemini-4-neon-medium\\tGemini 4 Neon (Medium)');
+  console.log('gemini-5-lite-high\\tGemini 5 Lite (High)');
+  if (phase !== 'no-light') console.log('${hydrogen}\\tGemini 4 Hydrogen (Medium)');
+  if (phase === 'retired' || phase === 'newer') console.log('${successor}\\tGemini 5 Lite (Medium)');
+  if (phase === 'newer') console.log('${newest}\\tGemini 6 Flash (Medium)');
+} else {
+  const model = args.includes('--model') ? args[args.indexOf('--model') + 1] : undefined;
+  if (phase === 'retired' && model === '${hydrogen}') {
+    console.error('Error: invalid model "${hydrogen}"');
+    process.exitCode = 1;
+  } else {
+    console.log(JSON.stringify({status:'SUCCESS',response:model ?? args[args.indexOf('--effort') + 1]}));
+  }
+}
+`);
+  assert.equal(selectAgyLightMedium('gemini-4-neon-medium\tGemini 4 Neon (Medium)'), undefined);
+  assert.equal((await runAgyPrompt({prompt: '测试'})).agyModel, hydrogen);
+  writeFileSync(state, 'retired');
+  assert.equal((await runAgyPrompt({prompt: '测试'})).agyModel, successor);
+  const explicit = 'gemini-4-neon-medium';
+  assert.equal((await runAgyPrompt({prompt: '测试', model: explicit})).agyModel, explicit);
+  assert.equal(readFileSync(queries, 'utf8'), 'models\nmodels\n');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  writeFileSync(state, 'newer');
+  assert.equal((await runAgyPrompt({prompt: '测试'})).agyModel, successor);
+  now += 21 * 60_000;
+  assert.equal((await runAgyPrompt({prompt: '测试'})).agyModel, newest);
+  writeFileSync(state, 'no-light');
+  now += 21 * 60_000;
+  const unavailable = {success:false,error:'AGY_LIGHT_MODEL_UNAVAILABLE'};
+  assert.deepEqual(await runAgyPrompt({prompt:'测试'}),unavailable);
+  assert.deepEqual(await runAgyIsolated({prompt:'借用测试'}),unavailable);
+  const talk = createAgyConversation();
+  t.after(()=>talk.close());
+  assert.deepEqual(await talk.ask('会话测试'),{result:null,fresh:true,error:unavailable.error});
+  await startAgyStandby();
+  assert.equal(agyStandbyReady(),false);
 });
 
 test('开启待命后用预热进程应答，用完即弃并立刻预热下一个',async t=>{
@@ -82,7 +145,6 @@ test('对话会话保留同一个进程跨多轮，任务调用仍各用新进�
 
 test('会话进程中途退出后下一轮自动换新进程；轮数达上限也会换',async t=>{
   withFake(t);
-  const {createAgyConversation}=await import('../../desktop/agy-cli-client.mjs');
   const talk=createAgyConversation({maxTurns:2});
   t.after(()=>talk.close());
   const pid=r=>/pid(\d+)/.exec(r.result.response)[1];
@@ -103,6 +165,10 @@ test('一次预热结束后一旦开始使用才立刻预热下一条，且新�
   writeFileSync(script,`
 import {appendFileSync} from 'node:fs';
 import {createInterface} from 'node:readline';
+if (process.argv[2] === 'models') {
+  console.log('gemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)');
+  process.exit(0);
+}
 appendFileSync(${JSON.stringify(logFile)}, 'spawn:'+process.pid+'\\n');
 setTimeout(()=>{
   appendFileSync(${JSON.stringify(logFile)}, 'init:'+process.pid+'\\n');
@@ -119,25 +185,22 @@ setTimeout(()=>{
   t.after(()=>{stopAgyStandby();if(previous===undefined)delete process.env.FEIYUE_AGY_PATH;else process.env.FEIYUE_AGY_PATH=previous;rmSync(dir,{recursive:true,force:true});});
 
   const events=()=>readFileSync(logFile,'utf8').trim().split('\n').filter(Boolean);
-  startAgyStandby();
+  await startAgyStandby();
   // 在第 1 次预热尚未结束前立即发起调用：不应提前并发启动第 2 个预热进程
-  await new Promise(r=>setTimeout(r,40));
   const pending=runAgyPrompt({prompt:'第一问',timeoutMs:10000});
-  await new Promise(r=>setTimeout(r,40));
-  const spawnsBeforeInit=events().filter(e=>e.startsWith('spawn:')).length;
-  assert.equal(spawnsBeforeInit,1,'第 1 次预热尚未结束前不应提前启动下一条预热');
 
   const res=await pending;
   assert.equal(res.warm,true);
   await until(()=>events().filter(e=>e.startsWith('spawn:')).length>=2,'开始使用后应立刻启动第 2 条预热');
   const allAfterFirst=events();
   const firstInitIdx=allAfterFirst.findIndex(e=>e.startsWith('init:'));
+  const spawnsBeforeInit=allAfterFirst.slice(0,firstInitIdx).filter(e=>e.startsWith('spawn:')).length;
+  assert.equal(spawnsBeforeInit,1,'第 1 次预热尚未结束前不应提前启动下一条预热');
   const secondSpawnIdx=allAfterFirst.findIndex((e,i)=>i>0&&e.startsWith('spawn:'));
   assert.ok(firstInitIdx>=0&&secondSpawnIdx>firstInitIdx,'应在第 1 条预热结束后开始使用时再启动第 2 条预热');
 
   // 等第 2 条预热就绪后，新对话会话应直接领用第 2 条，并立刻预热第 3 条
   await until(()=>agyStandbyReady(),'第 2 条预热未就绪');
-  const {createAgyConversation}=await import('../../desktop/agy-cli-client.mjs');
   const talk=createAgyConversation();
   t.after(()=>talk.close());
   const secondPid=events().filter(e=>e.startsWith('init:'))[1].split(':')[1];

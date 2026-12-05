@@ -89,13 +89,13 @@ async function call(request,{endpoint,body,weather,question,grounded},signal,dia
   }
   finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}
 }
-export async function createScreenQuestionClient({profile,screen,desktopCapturer,request,memory,vision,upgradeVision,interactionWork}={}){
+export async function createScreenQuestionClient({profile,screen,desktopCapturer,request,memory,vision,upgradeVision,fallbackVision,interactionWork}={}){
   let configurationError=null;
   if(request===undefined)try{request=await configuredRequest(profile);}catch(error){configurationError=error;}
   if(!configurationError&&typeof request!=='function')configurationError=failure('CONFIG_NOT_CONFIGURED','问答连接尚未配置');
   let active=null,last=null;
   const capture=signal=>captureAllDisplays(screen,desktopCapturer,signal);
-  async function run(question,{signal,onState,onFailure,onImage,turn,grounded=false,archive=true,image:attachedImage,images:attachedImages,document,feedback}={},retry=false,withScreen=false){
+  async function run(question,{signal,onState,onFailure,onImage,turn,grounded=false,archive=true,allowCloudVision=false,image:attachedImage,images:attachedImages,document,feedback}={},retry=false,withScreen=false){
     if(active)return failure('BUSY','已有一个问题正在处理');
     const controller=new AbortController(),externalAbort=()=>controller.abort();active=controller;
     signal?.addEventListener('abort',externalAbort,{once:true});if(signal?.aborted)controller.abort();
@@ -116,7 +116,7 @@ export async function createScreenQuestionClient({profile,screen,desktopCapturer
           payload={weather};
         }else if(withScreen||hasImages){
           const sources=attachedImages?.length?attachedImages:attachedImage?[attachedImage]:await capture(controller.signal);
-          payload={question:text,grounded,sources,source:sources[0]};
+          payload={question:text,grounded,sources,source:sources[0],allowCloudVision};
         }else if(document){
           const messages=[
             {role:'user',content:'附件名称：'+document.name+'\n附件正文：\n'+document.text},
@@ -156,6 +156,18 @@ export async function createScreenQuestionClient({profile,screen,desktopCapturer
         }else local=vision?await abortable(()=>vision(payload.question,imageInput,controller.signal),controller.signal).catch(()=>({})):null;
         controller.signal.throwIfAborted();
         const localMs=Date.now()-start;
+        if(!local?.text&&payload.allowCloudVision&&fallbackVision){
+          emit({state:'waiting',text:'正在使用半岛识图…'});
+          const cloudStart=Date.now();
+          const cloud=await abortable(()=>fallbackVision(payload.question,imageInput,controller.signal),controller.signal)
+            .catch(()=>({reason:'半岛识图服务不可用'}));
+          controller.signal.throwIfAborted();
+          const cloudMs=Date.now()-cloudStart;
+          const reason=cloud?.reason??'半岛识图未能回答';
+          await onImage?.({...ref,route:cloud?.text?'半岛回答':'半岛未识别',localMs,cloudMs,...(!cloud?.text&&{reason})});
+          const value=cloud?.text?{state:'answer',text:cloud.text}:failure(cloud?.code??'CLOUD_VISION_UNAVAILABLE',reason+'，请补充文字或重试。',true);
+          emit(value);return value;
+        }
         const reason=local?.reason??'本机视觉模型不可用';
         await onImage?.({...ref,route:local?.text?'本地回答':'本地未识别',localMs,...(!local?.text&&{reason})});
         const value=local?.text?{state:'answer',text:local.text}:failure(local?.code??'LOCAL_VISION_UNAVAILABLE',reason+'，请补充文字或重试。',true);

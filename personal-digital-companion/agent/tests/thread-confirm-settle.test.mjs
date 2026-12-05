@@ -109,6 +109,56 @@ test('部分生成列出没生成的项目；缺信息的项目写明缺什么�
   assert.equal(incomplete.text,'已登记 1 项。缺信息没生成：《看牙》（缺 截止日期、内容待核对）。要登记的话，另开一条对话完整说一遍。');
 });
 
+test('旧草稿只保存正文时保留文字缺项，确认后本条和后续登记均可勾选',async t=>{
+  const {store,add,next}=jobs(t);
+  const note='使用的具体物品';
+  add('edit',[row('purchase','购物',{missing:[note]}),
+    row('next','整理清单',{dependsOn:['purchase'],missing:['有效的前置登记']}),
+    row('other','其他购物',{missing:[note]})]);
+  const key={id:'edit',rowId:'purchase'};
+  const rows=()=>store.detail('edit').result.rows;
+  const content='购物时使用了两张书券。';
+  assert.deepEqual((await store.edit(key)).missingNotes,[note]);
+  await store.edit({...key,values:{content}});
+  assert.equal(rows()[0].params.content,content);
+  assert.deepEqual(rows()[0].missing,[note]);
+  assert.throws(()=>store.decide({id:'edit',selected:['purchase']}),/缺项/);
+
+  const saved=rows()[0];
+  await store.edit({...key,values:{content},confirmedNotes:[note]});
+  assert.deepEqual(rows()[0],{...saved,missing:[]},'已改过的正文和来源原样保留');
+  assert.deepEqual(rows()[1].missing,[]);
+  assert.deepEqual(rows()[2].missing,[note]);
+  assert.equal(store.detail('edit').state,'ready');
+  assert.throws(()=>store.decide({id:'edit',selected:['next']}),/前置/);
+  store.decide({id:'edit',selected:['purchase','next']});
+  assert.match((await next(1)).text,/已登记 2 项/);
+});
+
+test('确认文字补充时仍校验登记字段和前置关系，失败时保留原草稿',async t=>{
+  const {store,add}=jobs(t);
+  const note='要带的材料';
+  add('edit',[row('remind','提醒',{type:'reminders.create',dependsOn:['absent'],
+    missing:[note,'deadline','有效提醒时间','有效的前置登记']})]);
+  const key={id:'edit',rowId:'remind'};
+  const read=()=>store.detail('edit').result.rows[0];
+  const before=read();
+  assert.deepEqual((await store.edit(key)).missingNotes,[note]);
+  for(const issue of ['deadline','有效提醒时间','标题超出登记上限','有效的前置登记'])
+    await assert.rejects(store.edit({...key,values:{},confirmedNotes:[issue]}),/重新打开/);
+  for(const [values,error] of [[{title:' '},/必填/],[{title:'字'.repeat(301)},/上限/],
+    [{deadline:'2099-02-30'},/无效/],[{deadline:'2000-01-01'},/到期/]])
+    await assert.rejects(store.edit({...key,values,confirmedNotes:[note]}),error);
+  assert.deepEqual(read(),before);
+
+  await store.edit({...key,values:{content:'带上借书证。'},confirmedNotes:[note]});
+  assert.equal(read().params.content,'带上借书证。');
+  assert.deepEqual(read().missing,['deadline','有效提醒时间','有效的前置登记']);
+  await store.edit({...key,values:{deadline:'2099-01-01'}});
+  assert.deepEqual(read().missing,['有效的前置登记']);
+  assert.throws(()=>store.decide({id:'edit',selected:['remind']}),/前置/);
+});
+
 test('跳过、停止、未完成、报错与登记前缺项各有留言',async t=>{
   const skip=jobs(t,{skipped:['r2']});
   skip.add('a',[row('r1','晚饭'),row('r2','跑步')]);

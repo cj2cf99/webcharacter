@@ -114,7 +114,7 @@ async function showTranscript(id){
 async function editTranscriptRow(data,item,container,begin){
   const key={id:data.id,rowId:item.id};
   try{
-    const {fields}=await read('transcriptEdit',key);
+    const {fields,missingNotes=[]}=await read('transcriptEdit',key);
     if(!container.isConnected||editingRow||transcriptDecision)return;
     if(!fields.length){putNotice('这条记录没有可修改的字段。');return;}
     editingRow=item.id;
@@ -145,15 +145,23 @@ async function editTranscriptRow(data,item,container,begin){
       label.append(input);editor.append(label);
     }
     const actions=node('div');actions.className='transcript-tools';
-    const save=node('button','保存修改');save.type='submit';
+    const save=node('button',missingNotes.length?'保存并确认已补充':'保存修改');save.type='submit';
+    if(missingNotes.length)save.className='primary';
     const cancel=node('button','取消');cancel.type='button';
     const close=()=>{editingRow=undefined;editor.remove();for(const control of enabled)control.disabled=false;begin.focus();};
     cancel.onclick=close;
-    actions.append(save,cancel);editor.append(error,actions);begin.after(editor);
+    actions.append(save);
+    if(missingNotes.length){
+      const draft=node('button','仅保存修改');draft.type='button';
+      draft.onclick=()=>editor.requestSubmit();actions.append(draft);
+    }
+    actions.append(cancel);editor.append(error,actions);begin.after(editor);
     editor.querySelector('input,textarea,select')?.focus();
     editor.onsubmit=async event=>{
       event.preventDefault();
-      save.disabled=cancel.disabled=true;
+      if(save.disabled)return;
+      const confirmedNotes=event.submitter===save?missingNotes:[];
+      for(const button of actions.children)button.disabled=true;
       error.textContent='';
       try{
         const values=Object.fromEntries(new FormData(editor));
@@ -161,13 +169,16 @@ async function editTranscriptRow(data,item,container,begin){
           const {date,time}=deadlineInputs;
           values.deadline=date.value+(time.value?'T'+time.value:'');
         }
-        await read('transcriptEdit',{...key,values});
+        await read('transcriptEdit',{...key,values,confirmedNotes});
         if(!container.isConnected)return;
         close();
         await showTranscript(data.id);
-        putNotice('修改已保存。');
+        if(shownTranscript!==data.id)return;
+        const updated=checklist.result.rows.find(row=>row.id===item.id);
+        if(updated?.missing.length)putNotice('修改已保存，仍待补充 · '+updated.missing.map(key=>fieldNames[key]||key).join('、'));
+        else putNotice(item.missing.length?'补充已保存，可勾选这条记录生成。':'修改已保存。');
       }catch(failure){error.textContent=failure.message;}
-      finally{save.disabled=cancel.disabled=false;}
+      finally{for(const button of actions.children)button.disabled=false;}
     };
   }catch(error){putNotice(error.message);}
 }
@@ -248,6 +259,7 @@ function renderTranscript(){
       card.prepend(box);
     }
     const center=card.querySelector('div');
+    if(item.missing.length)center.append(node('small','待补 · '+item.missing.map(key=>fieldNames[key]||key).join('、')));
     if(ready&&item.type!=='hu-shi.event.create'){
       const edit=button('修改',()=>void editTranscriptRow(data,item,center,edit));
       edit.className='transcript-edit';
@@ -260,7 +272,7 @@ function renderTranscript(){
     }
     for(const message of [item.conditions.length?'准备条件 · '+item.conditions.join('、'):'',
       item.dependsOn.length?'前置登记 · '+item.dependsOn.map(id=>{const row=rows.find(other=>other.id===id);return row?.params.title||row?.label||id;}).join('、'):'',
-      item.missing.length?'待补 · '+item.missing.map(key=>fieldNames[key]||key).join('、'):'',item.prepareError,item.previewNote,item.timing&&'原话时间 · '+item.timing,receipt?.error])if(message)center.append(node('small',message));
+      item.prepareError,item.previewNote,item.timing&&'原话时间 · '+item.timing,receipt?.error])if(message)center.append(node('small',message));
     const proof=node('details');proof.append(node('summary','查看来源'));
     for(const ref of item.evidence)proof.append(node('p',ref.quote));
     for(const source of item.sources)proof.append(node('small',(fieldNames[source.field]||source.field)+' · '+({explicit:'原话',inferred:'推定',default:'默认',manual:'用户修改'}[source.kind])+ ' · '+source.basis));

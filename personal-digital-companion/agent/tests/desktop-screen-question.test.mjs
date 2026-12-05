@@ -62,6 +62,52 @@ test('DSQ03：本地看不清、手动重试及粘贴图查询均不发图片请
   assert.equal((await client.askText('查询图片',{image:native()})).state,'answer');assert.equal(dep.log.captures,1);
   assert.equal(dep.log.bodies.length,0);client.forget();assert.equal((await client.retryLast()).code,'NO_CAPTURE');
 });
+test('手动视觉问题先用本机，有失败才将已压缩的 JPEG 交给半岛',async()=>{
+  const dep=dependencies();
+  let localAnswer='本地答案',archived=false;
+  const cloudCalls=[],receipts=[];
+  const client=await createScreenQuestionClient({...dep,
+    memory:{storeImage:async()=>{archived=true;return {original:'synthetic.png'};}},
+    vision:async(_question,image)=>{assert.equal(archived,true);dep.log.localImage=image;return {text:localAnswer};},
+    fallbackVision:async(question,image)=>{cloudCalls.push({question,image});return {text:'半岛答案'};}
+  });
+  const options={allowCloudVision:true,onImage:receipt=>receipts.push(receipt)};
+  assert.equal((await client.captureAndAsk('看屏幕',options)).text,'本地答案');
+  assert.equal(cloudCalls.length,0);
+  localAnswer='';archived=false;
+  assert.equal((await client.captureAndAsk('再看屏幕',options)).text,'半岛答案');
+  assert.deepEqual(cloudCalls,[{question:'再看屏幕',image:dep.log.localImage}]);
+  assert.equal(cloudCalls[0].image.mime_type,'image/jpeg');
+  assert.equal(receipts.at(-1).route,'半岛回答');
+  assert.equal(typeof receipts.at(-1).cloudMs,'number');
+  assert.equal((await client.askText('附件问题',{...options,images:[native(15),native(25)]})).text,'半岛答案');
+  assert.equal(dep.log.captures,2);
+  assert.equal(cloudCalls.length,2);
+  assert.deepEqual(cloudCalls[1].image.map(image=>[image.mime_type,Buffer.from(image.data_base64,'base64').length]),
+    [['image/jpeg',15],['image/jpeg',25]]);
+  assert.equal(dep.log.bodies.length,0);
+});
+test('本地专用识图、失败的图片归档和取消均不向半岛发送',async()=>{
+  const dep=dependencies();
+  let archiveFailed=false,pending;
+  const client=await createScreenQuestionClient({...dep,
+    memory:{storeImage:async()=>{if(archiveFailed)throw Error('模拟磁盘错误');return {}; }},
+    vision:async()=>{if(pending)await pending;return {reason:'看不清'};},
+    fallbackVision:()=>assert.fail('本次图片不可离开本机')
+  });
+  assert.equal((await client.askText('核对附件',{image:native()})).code,'LOCAL_VISION_UNAVAILABLE');
+  assert.equal((await client.retryLast({allowCloudVision:true})).code,'LOCAL_VISION_UNAVAILABLE');
+  archiveFailed=true;
+  assert.equal((await client.askText('普通附图',{image:native(),allowCloudVision:true})).code,'ARCHIVE_FAILED');
+  archiveFailed=false;
+  const controller=new AbortController();
+  const model=Promise.withResolvers();pending=model.promise;
+  const work=client.askText('普通附图',{image:native(),allowCloudVision:true,signal:controller.signal});
+  await new Promise(resolve=>setImmediate(resolve));
+  controller.abort();
+  assert.equal((await work).code,'REQUEST_CANCELLED');
+  model.resolve();
+});
 test('DSQ04：非JSON/坏回执/网络失败最多两次，认证与配置不可重试',async()=>{
   for(const response of [()=>new Response('<html>Access</html>'),()=>Response.json({ok:true}),()=>{throw null;},()=>Response.json({error:{code:'AI_UNAVAILABLE',message:'secret'}},{status:502})]){
     const dep=dependencies(response),client=await createScreenQuestionClient(dep),r=await client.askText('问题');assert.equal(r.state,'error');assert.equal(r.retryable,true);assert.equal(dep.log.bodies.length,2);assert.equal(dep.log.bodies[0],dep.log.bodies[1]);assert.doesNotMatch(r.text,/html|secret/);

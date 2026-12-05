@@ -166,12 +166,19 @@ function renderNotices(data){
     button.append(element('span',item.title,'fy-title'),element('time',short.format(item.at)));
     button.title=item.seen?'已读':'未读';
     button.onclick=async()=>{
-      const nodes=[document.createTextNode(item.title+'\n'+item.body)];
+      const nodes=[document.createTextNode(item.title+(item.kind==='knowledge'?'':'\n'+item.body))];
       if(item.kind==='transcript'&&item.target_id){
         const action=element('button','查看并处理','notice-action');
         action.type='button';
         action.onclick=()=>void api.openNotice?.(item.id).catch(error=>{status.textContent=error?.message||'无法打开任务管理，请重试。';});
         nodes.push(action);
+      }else if(item.kind==='knowledge'){
+        for(const entry of JSON.parse(item.body)){
+          const action=element('button',entry.title,'notice-action');
+          action.type='button';
+          action.onclick=()=>void api.openNotice(item.id,entry.id).catch(error=>{status.textContent=error.message;});
+          nodes.push(action);
+        }
       }else if(item.kind==='x-download'){
         nodes.push(videoNotice(item));
       }else if(item.kind==='x-download-alert'){

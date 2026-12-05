@@ -147,7 +147,63 @@ function markResourceExhausted() {
 // 同时马上预热下一个；备用进程不可用时回到冷启动。在空目录里运行，避免代理工具触到项目文件。
 export const standbyDir = process.env.FEIYUE_AGY_WORKDIR
   || (existsSync(DEFAULT_WSL_DIR) ? join(DEFAULT_WSL_DIR, 'temp') : join(tmpdir(), 'feiyue-agy'));
-let standbyOn = false, standbyModel = 'gemini-3.8-flash-low', spare = null;
+const MODEL_UNAVAILABLE = 'AGY_MODEL_UNAVAILABLE';
+const LIGHT_MODEL_UNAVAILABLE = 'AGY_LIGHT_MODEL_UNAVAILABLE';
+const MODEL_REFRESH_MS = 20 * 60_000;
+const MODEL_RETRY_MS = 60_000;
+const lightModel = /\b(?:hydrogen|flash|lite|lightweight|light|fast|compact|small|mini|nano)\b/iu;
+const heavyModel = /\b(?:neon|carbon|argon|orchestrator|opus|pro|ultra)\b/iu;
+const modelOrder = new Intl.Collator('en', {numeric: true});
+let modelCatalog;
+
+export function selectAgyLightMedium(stdout, excluded) {
+  const candidates = [];
+  for (const line of stdout.split(/\r?\n/u)) {
+    const row = /^([a-z0-9][a-z0-9._-]+)[ \t]+([^\r\n]+)$/iu.exec(line.trim());
+    if (!row) continue;
+    const [, id, label] = row;
+    const name = `${id} ${label}`;
+    if (id !== excluded && (/-medium$/iu.test(id) || /\(medium\)\s*$/iu.test(label)) &&
+        lightModel.test(name) && !heavyModel.test(name)) candidates.push(id);
+  }
+  candidates.sort((a, b) => Number(b.startsWith('gemini-')) - Number(a.startsWith('gemini-')) || modelOrder.compare(b, a));
+  return candidates[0];
+}
+
+export function resolveAgyModel(preferred, rejected) {
+  if (preferred) return Promise.resolve(preferred);
+  const path = findAgyPath();
+  if (modelCatalog?.path === path && modelCatalog.expires > Date.now() &&
+      (!rejected || modelCatalog.model !== rejected)) return modelCatalog.pending;
+  const catalog = {path, expires: Infinity};
+  modelCatalog = catalog;
+  catalog.pending = (async () => {
+    try {
+      mkdirSync(standbyDir, {recursive: true});
+      const [file, args] = agyCommand(['models'], standbyDir);
+      const {stdout} = await run(file, args, {cwd: standbyDir, windowsHide: true, timeout: 8000, encoding: 'utf8'});
+      catalog.model = selectAgyLightMedium(stdout, rejected);
+    } catch {
+      // 查询失败时，下次有任务且短暂间隔已过再查。
+    }
+    catalog.expires = Date.now() + (catalog.model ? MODEL_REFRESH_MS : MODEL_RETRY_MS);
+    return catalog.model;
+  })();
+  return catalog.pending;
+}
+
+const isModelUnavailable = text => /\b(?:invalid model|unknown model|model not found|MODEL_NOT_FOUND)\b|\bmodel\b[^\r\n]*\b(?:no longer available|not available|not supported)\b/iu.test(String(text ?? '').replaceAll('\0', ''));
+
+async function withAgyModel(preferred, signal, runSelected, existing) {
+  const model = signal?.aborted ? undefined : existing ?? await resolveAgyModel(preferred);
+  if (!model && !signal?.aborted) return null;
+  const first = await runSelected(model);
+  if (preferred || signal?.aborted || first.error !== MODEL_UNAVAILABLE) return first;
+  const replacement = await resolveAgyModel(undefined, model);
+  return replacement || signal?.aborted ? runSelected(replacement) : null;
+}
+
+let standbyOn = false, standbyModel, spare = null;
 
 function startSpare(model, extraArgs = []) {
   mkdirSync(standbyDir, {recursive: true});
@@ -162,6 +218,10 @@ function startSpare(model, extraArgs = []) {
     try { event = JSON.parse(line); } catch { return; }
     if (event.event === 'init') { entry.inited = true; entry.markReady(true); }
     else {
+      if (event.event === 'error' && isModelUnavailable(event.error ?? event.message)) {
+        entry.invalidModel = true;
+        entry.markReady(false);
+      }
       if (event.event === 'error' && (isResourceExhaustedText(event.error) || isResourceExhaustedText(event.message))) {
         markResourceExhausted();
       }
@@ -171,6 +231,7 @@ function startSpare(model, extraArgs = []) {
   child.stderr?.on('data', chunk => {
     errTail = (errTail + String(chunk)).slice(-512);
     if (isResourceExhaustedText(errTail)) markResourceExhausted();
+    if (isModelUnavailable(errTail)) entry.invalidModel = true;
   });
   const die = () => { entry.dead = true; entry.markReady(false); for (const waiter of [...entry.waiters]) waiter({event: 'exit'}); };
   child.once('exit', die); child.once('error', die);
@@ -178,10 +239,19 @@ function startSpare(model, extraArgs = []) {
   return entry;
 }
 
-export function startAgyStandby(model = 'gemini-3.8-flash-low') {
-  standbyOn = true; standbyModel = model;
+export async function startAgyStandby(preferred) {
+  standbyOn = true; standbyModel = preferred;
   if (isAgyResourceExhausted()) return;
-  if (!spare || spare.dead || spare.model !== model) spare = startSpare(model);
+  const model = await resolveAgyModel(preferred);
+  if (standbyOn && standbyModel === preferred && !isAgyResourceExhausted()) prepareSpare(model);
+}
+
+function prepareSpare(model) {
+  if (spare && !spare.dead && spare.model === model) return;
+  if (spare && !spare.dead) stopChild(spare.child);
+  spare = null;
+  if (!model) return;
+  try { spare = startSpare(model); } catch { /* 冷启动时报告实际错误。 */ }
 }
 
 export function stopAgyStandby() {
@@ -197,26 +267,30 @@ export function agyStandbyReady() {
 // 向一个已初始化的 stream-json 进程发一轮，返回 result 事件；失败或进程退出返回 null。
 async function sendTurn(entry, prompt, {signal, timeoutMs}) {
   const abort = () => stopChild(entry.child, 300);
+  if (signal?.aborted) { abort(); return null; }
   signal?.addEventListener('abort', abort, {once: true});
   const timer = setTimeout(abort, capTimeoutMs(timeoutMs, 60_000));
   try {
     if (!(await entry.ready)) return null;
     const answer = new Promise(resolve => {
       const waiter = event => {
-        if (event.event === 'result') { entry.waiters.splice(entry.waiters.indexOf(waiter), 1); resolve(event.result); }
-        else if (event.event === 'exit') resolve(null);
+        if (event.event === 'result' || event.event === 'exit' || (event.event === 'error' && entry.invalidModel)) {
+          entry.waiters.splice(entry.waiters.indexOf(waiter), 1);
+          resolve(event.result ?? null);
+        }
       };
       entry.waiters.push(waiter);
     });
     entry.child.stdin.write(JSON.stringify({event: 'user', message: {content: prompt}}) + '\n');
     const result = await answer;
     if (!result || result.status !== 'SUCCESS') {
+      if (result && isModelUnavailable(result.error ?? result.message)) entry.invalidModel = true;
       if (result && (isResourceExhaustedText(result.error) || isResourceExhaustedText(result.response) || isResourceExhaustedText(result.message))) {
         markResourceExhausted();
       }
       return null;
     }
-    return result;
+    return {...result, agyModel: entry.model};
   } catch {
     return null;
   } finally {
@@ -226,8 +300,8 @@ async function sendTurn(entry, prompt, {signal, timeoutMs}) {
 }
 
 // 领用一个待命进程：若尚在预热中则先等本次预热结束，一旦预热完成并开始使用，立刻预热下一条。
-async function claimStandby(model, {signal, timeoutMs} = {}) {
-  if (signal?.aborted || isAgyResourceExhausted() || !standbyOn || model !== standbyModel || !spare || spare.dead) return null;
+async function claimStandby(preferred, model, {signal, timeoutMs} = {}) {
+  if (signal?.aborted || isAgyResourceExhausted() || !standbyOn || preferred !== standbyModel || !spare || spare.dead || spare.model !== model) return null;
   const entry = spare;
   spare = null;
   let ok = false;
@@ -248,12 +322,14 @@ async function claimStandby(model, {signal, timeoutMs} = {}) {
     if (!entry.dead) stopChild(entry.child);
     return null;
   }
-  if (standbyOn && !isAgyResourceExhausted()) startAgyStandby(model);
+  if (standbyOn && standbyModel === preferred && !isAgyResourceExhausted() && (!spare || spare.dead)) {
+    void startAgyStandby(preferred);
+  }
   return entry;
 }
 
-async function runStandby({prompt, model, signal, timeoutMs}) {
-  const entry = await claimStandby(model, {signal, timeoutMs});
+async function runStandby({prompt, preferred, model, signal, timeoutMs}) {
+  const entry = await claimStandby(preferred, model, {signal, timeoutMs});
   if (!entry) return null;
   try {
     return await sendTurn(entry, prompt, {signal, timeoutMs});
@@ -273,23 +349,29 @@ async function tracked(task) {
 
 // 给借用接口的一次性调用：提示词只经标准输入传入（命令行参数经 wsl.exe -- 会被 shell 展开），
 // 不领用待命进程，附带沙盒与禁用斜杠命令参数，不放开任何工具权限。
-export async function runAgyIsolated({prompt, model = 'gemini-3.8-flash-low', signal, timeoutMs = 120_000} = {}) {
+export async function runAgyIsolated({prompt, model: preferred, signal, timeoutMs = 120_000} = {}) {
   if (isAgyResourceExhausted()) return {success: false, error: 'RESOURCE_EXHAUSTED'};
-  if (signal?.aborted) return {success: false, error: 'ABORTED'};
-  const entry = startSpare(model, ['--sandbox', '--disable-slash-commands']);
-  try {
-    const result = await sendTurn(entry, prompt, {signal, timeoutMs});
-    if (result) return {success: true, response: result.response ?? ''};
-    return {success: false, error: signal?.aborted ? 'ABORTED' : isAgyResourceExhausted() ? 'RESOURCE_EXHAUSTED' : 'AGY_CLI_FAILED'};
-  } finally {
-    if (!entry.dead) stopChild(entry.child);
-  }
+  const response = await withAgyModel(preferred, signal, async model => {
+    if (signal?.aborted) return {success: false, error: 'ABORTED'};
+    if (isAgyResourceExhausted()) return {success: false, error: 'RESOURCE_EXHAUSTED'};
+    const entry = startSpare(model, ['--sandbox', '--disable-slash-commands']);
+    try {
+      const result = await sendTurn(entry, prompt, {signal, timeoutMs});
+      if (result) return {success: true, response: result.response ?? ''};
+      if (signal?.aborted) return {success: false, error: 'ABORTED'};
+      const error = entry.invalidModel ? MODEL_UNAVAILABLE : isAgyResourceExhausted() ? 'RESOURCE_EXHAUSTED' : 'AGY_CLI_FAILED';
+      return {success: false, error};
+    } finally {
+      if (!entry.dead) stopChild(entry.child);
+    }
+  });
+  return response ?? {success: false, error: LIGHT_MODEL_UNAVAILABLE};
 }
 
 // ───────── 对话会话 ─────────
 // 面对面对话要记得前几轮，所以这里保留同一个进程：多轮共享上下文，空闲超时或轮数达上限后回收，
 // 进程中途退出则下一轮换新进程（上下文从头开始）。一次只处理一轮，后到的排队。
-export function createAgyConversation({model = 'gemini-3.8-flash-low', idleMs = 20 * 60_000, maxTurns = 30} = {}) {
+export function createAgyConversation({model: preferred, idleMs = 20 * 60_000, maxTurns = 30} = {}) {
   let entry = null, turns = 0, idleTimer = null, queue = Promise.resolve();
   const drop = () => { clearTimeout(idleTimer); const old = entry; entry = null; turns = 0; if (old && !old.dead) stopChild(old.child); };
   async function turn(prompt, {signal, timeoutMs = 60_000, first} = {}) {
@@ -300,24 +382,28 @@ export function createAgyConversation({model = 'gemini-3.8-flash-low', idleMs = 
       return {result: null, fresh: false, skipped: true, error: 'RESOURCE_EXHAUSTED'};
     }
     if (entry?.dead || turns >= maxTurns) drop();
-    const fresh = !entry;
-    if (fresh) {
-      entry = await claimStandby(model, {signal, timeoutMs});
-      if (!entry) {
-        if (signal?.aborted || isAgyResourceExhausted()) return {result: null, fresh: true};
-        entry = startSpare(model);
+    const response = await withAgyModel(preferred, signal, async model => {
+      const fresh = !entry;
+      if (fresh) {
+        entry = await claimStandby(preferred, model, {signal, timeoutMs});
+        if (!entry) {
+          if (signal?.aborted || isAgyResourceExhausted()) return {result: null, fresh: true};
+          entry = startSpare(model);
+        }
+        turns = 0;
       }
-      turns = 0;
-    }
-    const sent = fresh && first ? first + '\n\n' + prompt : prompt;
-    turns++;
-    const result = await sendTurn(entry, sent, {signal, timeoutMs});
-    if (!result) drop();
-    else {
-      idleTimer = setTimeout(drop, idleMs); idleTimer.unref?.();
-      if (standbyOn && (!spare || spare.dead)) startAgyStandby(standbyModel);
-    }
-    return {result, fresh};
+      const active = entry;
+      const sent = fresh && first ? first + '\n\n' + prompt : prompt;
+      turns++;
+      const result = await sendTurn(active, sent, {signal, timeoutMs});
+      if (entry === active && !result) drop();
+      if (entry === active && result) {
+        idleTimer = setTimeout(drop, idleMs); idleTimer.unref?.();
+        if (standbyOn && (!spare || spare.dead || spare.model !== model)) void startAgyStandby(standbyModel);
+      }
+      return {result, fresh, ...(!result && active.invalidModel ? {error: MODEL_UNAVAILABLE} : {})};
+    }, entry?.model);
+    return response ?? {result: null, fresh: true, error: LIGHT_MODEL_UNAVAILABLE};
   }
   return {
     // first：新会话第一轮前置的人设说明，之后的轮次不再重复。
@@ -347,19 +433,24 @@ export function extractJson(text) {
  * @param {Object} options
  * @param {string} options.prompt 提示词内容
  * @param {Object|string} [options.schema] 约束输出的 JSON Schema
- * @param {string} [options.model='gemini-3.8-flash-low'] 使用的模型
+ * @param {string} [options.model] 显式模型，省略时从 CLI 可用清单优先选择轻量中度档
  * @param {AbortSignal} [options.signal] 取消信号
  * @param {number} [options.timeoutMs=60000] 超时时间
  * @returns {Promise<{success: boolean, response?: string, structuredOutput?: any, durationSeconds?: number, usage?: any, error?: string}>}
  */
-export function runAgyPrompt(options) {
-  return tracked(() => singlePrompt(options));
+export function runAgyPrompt({model: preferred, ...options} = {}) {
+  if (isAgyResourceExhausted()) return Promise.resolve({success: false, error: 'RESOURCE_EXHAUSTED', skipped: true});
+  return tracked(async () => {
+    const response = await withAgyModel(preferred, options.signal, model => singlePrompt({...options, preferred, model}));
+    return response ?? {success: false, error: LIGHT_MODEL_UNAVAILABLE};
+  });
 }
 
 async function singlePrompt({
   prompt,
   schema,
-  model = 'gemini-3.8-flash-low',
+  preferred,
+  model,
   signal,
   timeoutMs = 60000
 } = {}) {
@@ -370,22 +461,18 @@ async function singlePrompt({
   if (standbyOn) {
     const schemaText = schema ? (typeof schema === 'string' ? schema : JSON.stringify(schema)) : '';
     const warmPrompt = schema ? prompt + '\n\n只输出一个符合以下 JSON Schema 的 JSON 对象，不要附加说明或代码块。\n' + schemaText : prompt;
-    const warm = await runStandby({prompt: warmPrompt, model, signal, timeoutMs});
+    const warm = await runStandby({prompt: warmPrompt, preferred, model, signal, timeoutMs});
     if (warm) {
-      if (!schema) return {success: true, conversationId: warm.conversation_id, response: warm.response ?? '', durationSeconds: warm.duration_seconds, usage: warm.usage, warm: true};
+      if (!schema) return {success: true, conversationId: warm.conversation_id, response: warm.response ?? '', durationSeconds: warm.duration_seconds, usage: warm.usage, agyModel: warm.agyModel, warm: true};
       const structured = extractJson(warm.response);
       const parsedSchema = typeof schema === 'string' ? (() => { try { return JSON.parse(schema); } catch { return undefined; } })() : schema;
       if (structured !== undefined && (!parsedSchema || valid(structured, parsedSchema)))
-        return {success: true, conversationId: warm.conversation_id, response: warm.response ?? '', structuredOutput: structured, durationSeconds: warm.duration_seconds, usage: warm.usage, warm: true};
+        return {success: true, conversationId: warm.conversation_id, response: warm.response ?? '', structuredOutput: structured, durationSeconds: warm.duration_seconds, usage: warm.usage, agyModel: warm.agyModel, warm: true};
     } else if (isAgyResourceExhausted()) {
       return {success: false, error: 'RESOURCE_EXHAUSTED'};
     }
   }
-  const args = ['-p', prompt, '--output-format', 'json'];
-
-  if (model) {
-    args.push('--model', model);
-  }
+  const args = ['-p', prompt, '--output-format', 'json', '--model', model];
 
   if (schema) {
     const schemaStr = typeof schema === 'string' ? schema : JSON.stringify(schema);
@@ -409,7 +496,7 @@ async function singlePrompt({
       if (isResourceExhaustedText(stderr)) markResourceExhausted();
       return {
         success: false,
-        error: stderr?.trim() || 'AGY_CLI_EMPTY_OUTPUT'
+        error: isModelUnavailable(stderr) ? MODEL_UNAVAILABLE : stderr?.trim() || 'AGY_CLI_EMPTY_OUTPUT'
       };
     }
 
@@ -441,7 +528,7 @@ async function singlePrompt({
       }
       return {
         success: false,
-        error: errText,
+        error: isModelUnavailable(errText) ? MODEL_UNAVAILABLE : errText,
         details: parsed
       };
     }
@@ -454,8 +541,8 @@ async function singlePrompt({
       } catch {}
     }
 
-    if (standbyOn && (!spare || spare.dead)) {
-      startAgyStandby(standbyModel);
+    if (standbyOn && standbyModel === preferred && (!spare || spare.dead || spare.model !== model)) {
+      void startAgyStandby(preferred);
     }
 
     return {
@@ -464,7 +551,8 @@ async function singlePrompt({
       response: parsed.response ?? '',
       structuredOutput,
       durationSeconds: parsed.duration_seconds,
-      usage: parsed.usage
+      usage: parsed.usage,
+      agyModel: model
     };
   } catch (error) {
     if (signal?.aborted) {
@@ -475,7 +563,7 @@ async function singlePrompt({
     }
     return {
       success: false,
-      error: error.code === 'ETIMEDOUT' ? 'TIMEOUT' : (error.message || 'AGY_CLI_FAILED')
+      error: isModelUnavailable(error.stderr) ? MODEL_UNAVAILABLE : error.code === 'ETIMEDOUT' ? 'TIMEOUT' : (error.message || 'AGY_CLI_FAILED')
     };
   }
 }

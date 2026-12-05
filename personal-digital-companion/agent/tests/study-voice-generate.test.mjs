@@ -8,7 +8,7 @@ import {createBubbleVoice} from '../../desktop/bubble-voice.mjs';
 import {generateDialogue} from '../../desktop/study-generate.mjs';
 import {languageMaterial,sceneMaterial} from '../../desktop/study-materials.mjs';
 
-const order=['AGY CLI','半岛','Gemini','DeepSeek'];
+const order=['AGY CLI','半岛','DeepSeek'];
 function providers(answers,calls){
   const run=name=>async()=>{
     calls.push(name);
@@ -23,10 +23,10 @@ function providers(answers,calls){
 }
 const accept=value=>{if(value?.ok!==true)throw Error('不合格');return value;};
 
-test('对练生成按 AGY CLI、半岛、Gemini、DeepSeek 顺序兜底，成功即停止',async()=>{
+test('对练生成按 AGY CLI、半岛、DeepSeek 顺序执行，Gemini 可响应也不调用',async()=>{
   for(const [index,winner] of order.entries()){
     const calls=[];
-    const result=await askOrderedJson({instruction:'i',input:{},accept,...providers({[winner]:'{"ok":true}'},calls)});
+    const result=await askOrderedJson({instruction:'i',input:{},accept,...providers({Gemini:'{"ok":true}',[winner]:'{"ok":true}'},calls)});
     assert.equal(result.provider,winner);
     assert.deepEqual(calls,order.slice(0,index+1));
   }

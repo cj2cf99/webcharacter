@@ -1,6 +1,7 @@
 const api=window.feiyueKnowledge;
 const content=document.querySelector('#content'),status=document.querySelector('#status'),search=document.querySelector('#search');
 const filter=document.querySelector('#kind-filter'),newButton=document.querySelector('#new'),toolbar=document.querySelector('#toolbar');
+const researchButton=document.querySelector('#research');
 const footer=document.querySelector('#actions'),shelfArt=document.querySelector('#shelf-art');
 const format=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',dateStyle:'medium',timeStyle:'short'});
 const kindName={positive:'正向',negative:'负向'};
@@ -8,9 +9,13 @@ const shelves={
   positive:{heading:'正向知识',summary:'定义 · 条件 · 做法',icon:'book'},
   negative:{heading:'负向规则',summary:'错因 · 替代做法 · 例外',icon:'rule'},
   pending:{heading:'待我确认',summary:'核对实例，确认后收录',icon:'note'},
+  index:{heading:'知识索引',summary:'标题 · 别称 · 双向链接',icon:'search'},
+  hits:{heading:'查库记录',summary:'检索候选 · 确认采用',icon:'note'},
+  activity:{heading:'查证记录',icon:'search'},
   backup:{heading:'备份与恢复',summary:'每周、每月各留一份',icon:'box'},
 };
 let view='positive',pageNumber=1,request=0,busy=false;
+let showingActivity=false,activityVersion=0,manualActivity;
 
 function h(tag,value,classes){
   const el=document.createElement(tag);
@@ -65,12 +70,18 @@ async function task(run){
 }
 function pageChrome(detail=false){
   for(const control of document.querySelectorAll('.catalog-nav button'))control.setAttribute('aria-pressed',String(control.dataset.view===view));
-  toolbar.hidden=detail||view==='backup';
-  filter.hidden=view!=='pending';newButton.hidden=view==='pending';
+  toolbar.hidden=detail||['backup','hits','activity'].includes(view);
+  showingActivity=!detail&&view==='activity';
+  if(!showingActivity)activityVersion++;
+  filter.hidden=!['index','pending'].includes(view);
+  newButton.hidden=!['positive','negative'].includes(view);
+  researchButton.hidden=!['positive','index'].includes(view);
 }
 async function list(){
   pageChrome();
   if(view==='backup')return backups();
+  if(view==='hits')return hits();
+  if(view==='activity')return showActivity();
   const local=++request;
   const result=await api.run('list',{view,kind:filter.value,query:search.value.trim(),page:pageNumber});
   if(local!==request)return;
@@ -81,12 +92,23 @@ async function list(){
   for(const item of result.rows){
     const book=h('li',null,'fy-card'),link=button('',()=>open(item.id,view==='pending'));
     const tone=item.state==='disabled'?'muted':item.state==='pending'||item.kind==='negative'?'warn':'accent';
-    const caption=item.state==='disabled'?'已停用':item.state==='pending'?kindName[item.kind]+' · '+item.count+' 次':'第 '+item.revision+' 版';
+    const caption=item.state==='disabled'?'已停用':item.state==='pending'?item.count?kindName[item.kind]+' · '+item.count+' 次':'待核对':
+      view==='index'?kindName[item.kind]:'第 '+item.revision+' 版';
     book.dataset.kind=item.kind;book.dataset.tone=tone;link.classList.add('catalog-card');link.title=item.title;
     const info=h('span',null,'catalog-info'),head=h('span',null,'fy-head'),arrow=h('span','›','catalog-arrow');
     head.append(h('strong',item.title,'fy-title'),chip(caption,tone));
-    info.append(head,stamp(item.updated));arrow.setAttribute('aria-hidden','true');
-    link.append(cover(shelves[item.kind].icon),info,arrow); book.append(link);catalog.append(book);
+    info.append(head,item.aliases?.length?h('span',item.aliases.join('、'),'fy-meta catalog-aliases'):stamp(item.updated));
+    arrow.setAttribute('aria-hidden','true');
+    link.append(cover(shelves[item.kind].icon),info,arrow);book.append(link);
+    if(item.links?.length||item.backlinks?.length){
+      const edges=h('details',null,'index-edges');
+      edges.append(h('summary','链接 '+item.links.length+' · 被引用 '+item.backlinks.length));
+      for(const [label,items] of [['链接到',item.links],['被引用',item.backlinks]]){
+        if(items.length)edges.append(h('h4',label,'fy-section'),row(...items.map(entryLink)));
+      }
+      book.append(edges);
+    }
+    catalog.append(book);
   }
   region.append(result.rows.length?catalog:empty(search.value?'没有符合搜索词的知识。':
     view==='pending'?'暂无待确认卡。':'暂无条目。'));
@@ -95,7 +117,7 @@ async function list(){
   const turn=change=>async()=>{
     pageNumber=result.page+change;
     await list();
-    const buttons=[...footer.querySelectorAll('button')];
+    const buttons=[...footer.querySelectorAll('.catalog-pagination button')];
     (buttons[change<0?0:1].disabled?buttons.find(item=>!item.disabled):buttons[change<0?0:1])?.focus();
   };
   const previous=button('‹ 上一页',turn(-1)),next=button('下一页 ›',turn(1));
@@ -103,7 +125,136 @@ async function list(){
   const position=h('span',result.page+' / '+result.pages);
   position.setAttribute('aria-label','第 '+result.page+' 页，共 '+result.pages+' 页');
   pagination.append(previous,position,next);
-  showContent(region,h('span','共 '+result.total+' 条','fy-meta'),pagination);
+  const extras=view==='index'&&result.total?[button('批量提取',async()=>{
+    if(await api.run('extract',{kind:filter.value,query:search.value.trim()}))show('筛选结果已导出。');
+  })]:[];
+  showContent(region,h('span','共 '+result.total+' 条','fy-meta'),...extras,pagination);
+}
+function entryLink(item){
+  const aliases=item.aliases?.length?'（'+item.aliases.join('、')+'）':'';
+  const name=item.title+aliases;
+  const link=button(Array.from(name).length>15?Array.from(name).slice(0,15).join('')+'…':name,()=>open(item.id,false));
+  link.title=name;
+  return link;
+}
+async function hits(){
+  const items=await api.run('hits',{page:pageNumber});
+  const region=h('section',null,'catalog-page'),catalog=h('ul',null,'fy-list');
+  region.append(shelf());
+  for(const item of items.slice(0,6)){
+    const card=h('li',null,'fy-card hit-card'),heading=h('div',null,'fy-head');
+    const state={apply:'已采用',conflict:'规则冲突',unavailable:'核对失败',need:'需补事实',unknown:'未覆盖',continue:'无适用条目'}[item.state]??'已核对';
+    heading.append(h('strong',item.query,'fy-title'),chip(state,item.state==='apply'?'ok':'muted'));
+    const details=h('details');
+    details.append(h('summary','候选 '+item.candidates.length+' 条 · 采用 '+(item.state==='apply'?item.used.length:0)+' 条'),stamp(item.at));
+    for(const [label,rows] of [['检索候选',item.candidates],[item.state==='apply'?'最终采用':'关联条目',item.used]]){
+      if(rows.length)details.append(h('h3',label,'fy-section'),row(...rows.map(entryLink)));
+    }
+    if(item.reason)details.append(h('p',item.reason,'evidence'));
+    card.append(heading,details);catalog.append(card);
+  }
+  region.append(items.length?catalog:empty('暂无查库记录。'));
+  const move=step=>async()=>{pageNumber+=step;await hits();};
+  const prev=button('‹ 上一页',move(-1)),next=button('下一页 ›',move(1));
+  prev.disabled=pageNumber===1;next.disabled=items.length<7;
+  const pagination=h('nav',null,'catalog-pagination');
+  pagination.append(prev,h('span',String(pageNumber)),next);
+  showContent(region,pagination);
+}
+const activityStates={
+  running:['进行中','accent'],pending:['待确认','warn'],saved:['已收录','ok'],settled:['草稿已收录','ok'],
+  existing:['已有词条','ok'],covered:['本机已覆盖','ok'],failed:['查证失败','danger'],ambiguous:['含义待核对','warn'],
+  interrupted:['已中断','muted'],recorded:['已查过','muted'],archived:['原记录已不在当前库','muted'],
+};
+function activityCard(item){
+  const card=h('li',null,'fy-card hit-card'),heading=h('div',null,'fy-head');
+  const [label,tone]=activityStates[item.state]??activityStates.recorded;
+  card.dataset.tone=tone;
+  heading.append(h('strong',item.term,'fy-title'),chip(label,tone));
+  const meta=row(...[item.origin&&h('span',item.origin,'fy-meta'),stamp(item.at)].filter(Boolean));
+  const details=h('details');
+  details.dataset.activity=item.id??'current';
+  details.open=item.state==='running';
+  details.append(h('summary',item.state==='running'?item.stage:'查看查询与确认'));
+  if(item.queries?.length){
+    const queries=h('ul',null,'activity-query');
+    for(const {query,reason,state,count} of item.queries){
+      const outcome=state==='done'?count+' 条候选':state==='running'?'查询中':state==='failed'?'查询失败':'已中断';
+      queries.append(h('li',null,'evidence'));
+      queries.lastChild.append(h('strong',query),h('p',reason+' · '+outcome,'fy-meta'));
+    }
+    details.append(queries);
+  }
+  if(item.assessment){
+    details.append(row(chip(item.assessment.explains?'释义有依据':'释义待确认',item.assessment.explains?'ok':'warn'),
+      chip(item.assessment.fits?'场景匹配':'场景待确认',item.assessment.fits?'ok':'warn')));
+  }
+  if(item.definition)details.append(h('p',item.definition,'evidence'));
+  if(item.reference)details.append(h('strong',item.assessment?.explains&&item.assessment.fits?'核对出处':'候选出处','fy-meta'),
+    h('p',[item.reference.title,item.reference.url].filter(Boolean).join('\n'),'evidence activity-source'));
+  if(item.currentDefinition)details.append(h('strong','当前词条 · 定义','fy-meta'),h('p',item.currentDefinition,'evidence'));
+  if(['failed','interrupted'].includes(item.state)&&item.stage)details.append(h('p','停止步骤 · '+item.stage,'fy-meta'));
+  if(item.message)details.append(h('p',item.message,'evidence'));
+  if(item.legacy)details.append(h('p','这条旧记录保留了主题和结果。','fy-meta'));
+  if(item.settledAt)details.append(row(h('span','收录时间','fy-meta'),stamp(item.settledAt)));
+  card.append(heading,meta,details);
+  if(item.cardId||item.draftId)card.append(row(button(item.cardId?'打开词条':'查看待确认',()=>open(item.cardId??item.draftId,!item.cardId))));
+  return card;
+}
+async function showActivity(live=false){
+  const version=++activityVersion;
+  const result=await api.run('activity',{page:pageNumber});
+  if(!showingActivity||version!==activityVersion)return;
+  const region=h('section',null,'catalog-page'),catalog=h('ul',null,'fy-list');
+  region.append(h('h2',shelves.activity.heading,'activity-heading'));
+  if(pageNumber===1&&result.current)catalog.append(activityCard(result.current));
+  for(const item of result.rows.slice(0,6))catalog.append(activityCard(item));
+  region.append(catalog.children.length?catalog:empty('暂无查证记录。'));
+  const move=step=>async()=>{pageNumber+=step;await list();};
+  const prev=button('‹ 上一页',move(-1)),next=button('下一页 ›',move(1));
+  prev.disabled=pageNumber===1;next.disabled=result.rows.length<7;
+  const pagination=h('nav',null,'catalog-pagination');
+  pagination.append(prev,h('span',String(pageNumber)),next);
+  const openDetails=live&&new Set([...content.querySelectorAll('details[open]')].map(node=>node.dataset.activity));
+  const scroll=live?content.scrollTop:0;
+  showContent(region,button('刷新',()=>showActivity(true)),pagination);
+  if(openDetails)for(const details of region.querySelectorAll('details')){
+    if(openDetails.has(details.dataset.activity))details.open=true;
+  }
+  if(live)content.scrollTop=scroll;
+}
+function research(entry){
+  pageChrome(true);
+  const panel=h('section',null,'detail'),heading=h('header',null,'editor-heading'),form=h('form',null,'editor-paper');
+  const term=label('概念词',entry?.body.title??search.value.trim(),{max:79});
+  const context=label('想了解的含义或场景（可选）','',{long:true,max:500});
+  const progress=h('ul',null,'fy-list research-live');
+  progress.setAttribute('aria-label','当前查证');
+  progress.hidden=true;
+  heading.append(cover('search'),h('h2',entry?'重新整理':'指定绯月查询'),button('返回',entry?()=>open(entry.id,Boolean(entry.instances)):list));
+  form.append(term.wrapper,context.wrapper,h('small','场景留在本机。需要缩小范围时，只附上公开关键词再查。','fy-meta'));
+  const run=async()=>{
+    show('正在查库、检索并核对资料…');
+    const query=term.field.value.trim();
+    manualActivity=current=>{
+      if(current?.term!==query)current=null;
+      progress.replaceChildren(...(current?[activityCard(current)]:[]));
+      progress.hidden=!current;
+    };
+    let saved;
+    try{
+      saved=await api.run('research',{term:query,context:context.field.value.trim(),id:entry&&!entry.instances?entry.id:undefined,
+        draftId:entry?.instances?entry.id:undefined});
+    }finally{
+      manualActivity(null);
+      manualActivity=undefined;
+    }
+    if(saved?.id)await open(saved.id,saved.state==='pending');
+    show(saved?.text??'查询暂不可用。',!['saved','pending','existing'].includes(saved?.state));
+  };
+  form.addEventListener('submit',event=>{event.preventDefault();void task(run);});
+  panel.append(heading,form,progress);
+  showContent(panel,button('查询并整理',run,true));
 }
 function label(name,value='',options={}){
   const wrapper=h('label',name),field=h(options.long?'textarea':'input');
@@ -137,18 +288,24 @@ function editor(entry={}){
   }
   const fields={};
   function field(key,name,options){
-    const value=key==='aliases'?body.aliases?.join('、'):body[key];
+    const value=key==='aliases'||key==='links'?body[key]?.join('、'):body[key];
     const item=label(name,value,options);fields[key]=item.field;item.wrapper.dataset.field=key;form.append(item.wrapper);
   }
-  field('title','标题',{max:120});field('aliases','别名（用顿号分隔）',{max:600});
-  if(kind==='positive')field('definition','定义',{long:true,max:2000});
+  field('title','标题',{max:120});field('aliases','别称（用顿号分隔）',{max:600});
+  if(kind==='positive'){
+    field('definition','定义',{long:true,max:2000});
+    field('supplement','补充知识',{long:true,rows:3,max:1800});
+  }
   else{
     field('condition','适用条件',{long:true,max:2000});
     field('mistake','错误做法',{long:true,max:2000});
     field('reason','原因',{long:true,max:2000});
     field('instead','替代办法',{long:true,max:2000});
-    field('related','关联正向条目编号',{max:80});
-    if(entry.related)form.append(button('打开 '+entry.related.body.title,()=>open(entry.related.id,false)));
+    field('related','关联正向词条（标题、别称或编号）',{max:300});
+  }
+  field('links','关联词条（标题、别称或编号，顿号分隔）',{max:1200});
+  for(const [heading,links] of [['链接到',entry.links],['被这些词条引用',entry.backlinks]]){
+    if(links?.length)form.append(h('h3',heading,'fy-section'),row(...links.map(entryLink)));
   }
   const key=kind==='positive'?'cases':'exceptions';
   const cases=h('fieldset'),regions=h('div',null,'stack');
@@ -163,6 +320,7 @@ function editor(entry={}){
   if(kind==='positive'&&!regions.children.length)addCase();
   cases.append(row(button('添加一项',()=>{if(regions.children.length<12)addCase();})));
   form.append(cases);field('source','来源备注',{long:true,max:1600});
+  field('curiosity','绯月的推想',{long:true,max:500});
   if(entry.id&&!isGroup)form.append(h('small','条目编号 '+entry.id,'fy-meta'));
   const resolved=new Map();
   if(entry.gaps?.length){
@@ -178,7 +336,7 @@ function editor(entry={}){
   if(isGroup&&entry.current&&entry.current.revision!==entry.base)form.append(accept.wrapper);
   function fieldValues(){
     return {...Object.fromEntries(Object.entries(fields).map(([id,input])=>[id,input.value])),
-      aliases:fields.aliases.value.split(/[、,，\n]/u),[key]:[...regions.children].map(el=>({
+      aliases:fields.aliases.value.split(/[、,，\n]/u),links:fields.links.value.split(/[、,，\n]/u),[key]:[...regions.children].map(el=>({
         when:el.querySelector('[data-field=when]').value,do:el.querySelector('[data-field=do]').value}))};
   }
   if(isGroup){
@@ -210,6 +368,8 @@ function editor(entry={}){
   }
   const actions=[];
   if(entry.updated)actions.push(stamp(entry.updated));
+  if(kind==='positive'&&entry.id)actions.push(button('重新整理',()=>research(entry)));
+  if(entry.id&&!isGroup&&view!=='index')actions.push(button('索引',async()=>{view='index';pageNumber=1;await list();}));
   if(!isGroup&&entry.id)actions.push(button(entry.state==='disabled'?'启用':'停用',
     ()=>save(false,entry.state==='disabled'?'active':'disabled')));
   actions.push(button(isGroup?'保存草稿':'保存',()=>save(),!isGroup));
@@ -218,7 +378,7 @@ function editor(entry={}){
 }
 async function open(id,isGroup){
   const result=await api.run('detail',{id,isGroup});
-  view=isGroup?'pending':result.kind;editor(result);
+  view=view==='activity'?'activity':isGroup?'pending':view==='index'||view==='hits'?view:result.kind;editor(result);
 }
 function statGrid(values,delta=false){
   if(!values)return h('p','当前库数量未知','fy-meta');
@@ -284,12 +444,17 @@ for(const control of document.querySelectorAll('.catalog-nav button'))control.ad
   void task(async()=>{view=control.dataset.view;pageNumber=1;await list();});
 });
 newButton.addEventListener('click',()=>void task(()=>editor({kind:view})));
+researchButton.addEventListener('click',()=>void task(()=>research()));
 filter.addEventListener('change',()=>void task(()=>{pageNumber=1;return list();}));
 let searchTimer;
 search.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{
   void task(()=>{pageNumber=1;return list();});
 },180);});
 api.onSelect(id=>void task(()=>open(id,false)));
+api.onActivity(current=>{
+  manualActivity?.(current);
+  if(showingActivity&&pageNumber===1)void showActivity(true).catch(error=>show(error.message,true));
+});
 void task(async()=>{
   const selected=await api.run('initial');
   if(selected)await open(selected,false);

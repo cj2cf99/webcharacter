@@ -1,3 +1,117 @@
+## 2026-11-29 绯月知识库查证、双向索引和查证记录
+
+状态为已安装并重启，花园已登记。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+用户要求绯月自动查知识、整理并收录，疑问先用本机知识库做第一轮纠正。同时支持指定词语、输入公开领域或上下文、用别称防重复、由双向索引批量抽取并确认命中，以及查看绯月查过和确认过什么。验收词为「肉肉」。用户要求确认解释后用 AI 补充，并将可合并的问题一次问完。需求、设计与实现对照见 [需求](REQUIREMENTS.md)、[设计](docs/DESIGN.md) 和 [查证记录自审](docs/reviews/KNOWLEDGE_ACTIVITY_VIEW_SELF_REVIEW_2026-11-29.md)。
+
+| 范围 | 正式版基线 | 本次候选 |
+| --- | --- | --- |
+| 绯月的疑问 | 可从既有知识和待确认实例中纠正 | 先核对本机已有知识，缺少合适词条才使用公开资料。公开通论可自动收录，私论或需要修改旧条目时走本机确认 |
+| 用户指定查证 | 可编辑知识卡 | 在知识库指定词语，也可给公开领域和本机上下文。公开检索后完成消歧，再由一次 AI 调用返回约 200 字概述与有来源的实用补充 |
+| 查重、索引、抽取 | 知识有分库、目录和备份入口 | 标准名与别称共同参与查重、命中和双向链接，索引可展示引用和被引用，按筛选条件批量导出 |
+| 过程和结果 | 使用原有知识库和待确认页 | 「查证」页展示查了什么、命中什么、哪些待确认、哪些已收录。日收录提醒可打开词条，同一草稿从知识库先确认可同步结清相关对话 |
+
+### 候选、数据兼容与回退
+
+- 源码分支 `codex/workspace-checkpoint-20261120`，基线 `ab96ac02e90b959f4e5919780e5b8f3435e0c01e`，合入该工作区的知识库改动。正式 v9 REST 公开指南核对到 PID 17048、资料目录 `output/desktop-profile`，实际启动时间为 2026-11-29 17:08:30 JST。实际命令行指向正式安装目录，使用源码树中已安装的 Electron。
+- 16 个桌面文件和 4 个构建副本的现有文件逐一对照安装基线。15 个现有桌面文件与源码 HEAD 的内容在统一换行后相同，构建副本与对应正式源文件相同。新增 `desktop/knowledge-research.mjs`。完整清单 SHA-256 为 `8be81cd0394c4aed066220454a63e1fdb496edf7425b85332769ecbe05138c96`。
+
+| 安装路径 | 原 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/conversation-details.mjs` | fc5617197099b1b1 | 05e69e4f1b179d1b |
+| `desktop/conversation-preload.cjs` | 21c6042a13818184 | 0cd168c4392342a3 |
+| `desktop/conversation-thread-replies.mjs` | 9b703c17387021c5 | 269cc07ad1bfe5fb |
+| `desktop/conversation-ui.mjs` | bcbc42dd8450c83f | 412d3fa00b1e7912 |
+| `desktop/knowledge-host.mjs` | f7ad85d956824c5d | 242053fcdedbc1a1 |
+| `desktop/knowledge-preload.cjs` | 74e5856c1684c65a | 9c966a0ccc744f6a |
+| `desktop/knowledge-research.mjs` | 新增 | d928e9ead3d9fa85 |
+| `desktop/knowledge-runtime.mjs` | 3fd7188ced132e1f | 0a86034202246a4b |
+| `desktop/knowledge-store.mjs` | b83ce0d60d474491 | d67b8fea08a6d79d |
+| `desktop/knowledge-ui.mjs` | 00bb8397788692de | e7fc2bb40cc2282c |
+| `desktop/knowledge.css` | d04bca2e4c8d67d3 | 7c3d8bd927658902 |
+| `desktop/knowledge.html` | 8e69314d841922b5 | 137d667c9f2e63a6 |
+| `desktop/personality-nags.mjs` | d58448394decac54 | 17d8921a4b15d65f |
+| `desktop/public-search.mjs` | a70ecd8e3cdd7175 | 518862f80c48e069 |
+| `desktop/screen-question-host.mjs` | fef8d5cdd56ca969 | 9bfc79fc9c1e2e65 |
+| `desktop/shell.mjs` | 58a7f3a7171b6202 | e24c9e1fbfa7e896 |
+| `output/desktop-bundle/conversation-ui.mjs` | bcbc42dd8450c83f | 412d3fa00b1e7912 |
+| `output/desktop-bundle/knowledge-ui.mjs` | 00bb8397788692de | e7fc2bb40cc2282c |
+| `output/desktop-bundle/knowledge.css` | d04bca2e4c8d67d3 | 7c3d8bd927658902 |
+| `output/desktop-bundle/knowledge.html` | 8e69314d841922b5 | 137d667c9f2e63a6 |
+
+- `knowledge.sqlite` 沿用 `user_version=2` 与原密钥。打开库时按需新建独立 `journal` 表，正文维持本机加密，已有业务记录无需迁移。回退旧版时该表可留存。发布前只读确认现有库及表状态，启动前保留现有知识库的恢复点，放在用户本机受保护资料范围内。花园业务库无结构或业务数据迁移，发布登记只改发布元数据。
+- 文件级回退按清单反向恢复旧文件，移出本次新增模块，再受控重启。回退后的旧版从原资料目录读取词条。回退期间保留已有词条及新增表，避免把安装后已发生的用户操作一并撤回。
+
+### 实际验证与限制
+
+- `node work/feiyue-knowledge-release-20261129/prepare.mjs` 以正式目录只读文件生成候选，20 个文件前后摘要齐备，全部候选 JS 模块通过语法检查。`git diff --check -- personal-digital-companion/desktop` 退出码 0，仅有换行提示。
+- 对候选运行 `node --test --test-reporter=spec agent/tests/knowledge-library.test.mjs`，29 项全部通过。候选问答宿主过滤「知识卡在知识库、仅有效提交、确认窗、查询网络」，4 项全部通过。覆盖先查本机、只发公开信息、一次 AI 返回、候选去重、别称反链、索引批量导出、旧事件和查证回执、并行确认、恢复及提醒失败时的入库状态。
+- 用已安装 Electron 运行 `tools/run-electron-check.mjs …/qa/tools/test-knowledge-electron.mjs`，退出码 0。隔离资料用模拟模型和查询验证「肉肉」、菜单首次打开、浅深色标题栏、索引链接、气泡纠错、查证进行中与收录详情、导出和恢复预览。正式资料目录未参与测试。Electron 的既有加密 API 发出弃用提示。
+- 扩大运行问答宿主套件时，非本次范围的「云端任务和服务器任务从问绯月按本机模板确认、创建、领取并回传」得到 `未取得可交付结果 · NOT_CONFIGURED`，而断言期望 `已取消`。用同一夹具在实际安装前像和开发树单独复跑，三处同样失败。当前候选验收采用与知识库发布范围直接相关的回归。奥星账户按约定未执行 AGY CLI。候选真实搜索与 AI 网络表现、正式资料上的长期自主轮询均待验证。
+
+### 安装、发布后验证与花园登记
+
+1. 待用户确认本节发布，临安装前检查活动任务和运行实例。逐一校验清单及候选 SHA-256，对已有文件备份后按清单替换。若替换失败，恢复已替换文件。若基线变化，重新比较候选。
+2. 让绯月正常退出并完成在途收尾。旧主进程退出后等 5 秒，确认 8765 及单实例占用已释放，清除 `ELECTRON_RUN_AS_NODE`，用已核实的 Electron 独立非沙盒启动同一正式目录。
+3. 核对新 PID、应用目录、原资料目录、8765 和 `/infoguide`，逐一复算实装摘要。由正式版「阅读与学习 → 知识库」验收指定查证、索引和查证视图可打开。测试数据留在隔离资料。正式数据发现异常时保留现场并按前像恢复。
+4. 刷新线上花园版本与编号。2026-11-29 预查修订为 250，归属「网页角色组件」#16 → 「绯月知识库」#65，当前 `0.1`，成功发布拟记 `0.2`。拟新增一条知识库改善、一条 Windows 正式部署及其功能明细。项目与功能定义、Bug、种子及落地、关系、平台及平台功能、链接、数据源无需更新。以实装结果制备精确清单及 SQL，由用户确认实际编号、日期、前后值和结果，确认后提交清单与 SQL 并通过重启后的绯月登记，最后核对生产回读及批次签收。
+
+### 实装回执
+
+用户明确回复「部署」。2026-11-29 19:22:54 JST 验收完成。旧 PID 33836 正常退出，等待 5 秒后从同一正式目录独立启动新 PID 33392。20 个文件与候选摘要一致，`/infoguide` 返回 HTTP 200（REST v9）。登录启动项指向正式目录的 `desktop/login-start.js`，桌面快捷方式内记录同一正式目录。
+
+首次文件替换遇到 Windows 拒绝访问，复核时正式代码仍为原基线。第二次因资料目录是到工作区的 Windows 联接，在建立恢复点前触发回滚并重新启动旧版。核实联接的实际目标后完成正式安装。安装前知识库完整性检查通过，原有版本为 2。新实例通过同一检查，新建独立加密回执表，词条数核对一致。
+
+代码前像目录为 `G:\selftool\WebCharacter\work\feiyue-knowledge-release-20261129\install-backup-20261129-192239`。知识库恢复点位于正式资料的 `release-recovery/knowledge-before-20261129-192239.sqlite`，已检查其完整性。正式桌宠窗口已确认显示，用户按 Esc 停止桌面操作。正式菜单内查询、真实公开检索和长期自主轮询留待验收。源码 Git 与远端同步待办。
+
+### 花园登记回执
+
+用户明确回复「登记」。调用方核对线上修订 250、原版本 0.1 和三个未占用编号后，提交精确 JSON 与两步 SQL。SQL 提交 `3e33692e51c91f7daaf93a29772344d2a7754e0e`，确认摘要 `3a5bc3c001278fbe526114c3d887dc83bfce040c001d670012da738fdad4aedc`。正式绯月按原批次 `feiyue-knowledge-research-index-20261129` 入队。
+
+绯月在 2026-11-29 19:36:21 JST 完成，两步均已核对。独立线上回读修订 252，确认新增改善 #121、部署 #136、功能明细 #231 的终值与归属一致，「绯月知识库」#65 当前版本为 0.2。调用方在 2026-11-29 19:37:58 JST 签收回执。
+
+花园主项目的登记包与签收回执已同步到远端 `main`，回读指向 `e4301ab511b98b07f9bf3520ebb89bef96da6915`。远端同步仅增加本批的清单、两份 SQL 和回执。
+
+---
+
+## 2026-11-29 绯月文章 HTML 阅读版与复制地址
+
+本次更新依据用户在确认开发版行为后发出的「更新」。范围为 Windows 正式版的文章离线 HTML 阅读版、文字 Markdown 和成品卡复制地址。目标为 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 基线与差异
+
+六个源文件的安装前 Git blob 与 WebCharacter `2dd35c917813be01b1de55dbfb1cb66f5c77edde` 一致。候选取实际安装目录为基线，仅带入本功能差异。正式实例核对时由 PID 30072 监听 8765，登录项与进程命令行指向上述正式目录，`GET /infoguide` 返回 200。
+
+| 文件 | 安装前 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 | 更新 |
+| --- | --- | --- | --- |
+| `desktop/x-article.mjs` | `9C6BF1B76D75EB48` | `0FFE459F06230389` | 捕获正文结构、封面和内联媒体，输出离线 HTML 与文字 Markdown |
+| `desktop/x-video.mjs` | `82DD6B69EEBBFE80` | `9B0E6FEEBBEA3F32` | 保存并优先打开 HTML，沿用同目录媒体、旧档 Markdown 和现有索引；提供本机参考路径 |
+| `desktop/x-video-host.mjs` | `78B58DBB0A39B5AB` | `E06BF6BA9DB27521` | 成品路径写入系统剪贴板 |
+| `desktop/x-video-preload.cjs` | `A0B5BB349B04C7E1` | `5E10F43A7FBD4317` | 暴露成品复制入口 |
+| `desktop/x-video-ui.mjs` | `25797981D399EC59` | `E2D344C62692099B` | 成品卡「复制地址」 |
+| `desktop/x-video.css` | `4A313CCE37730D18` | `0F70492DAAB15999` | 动作行在窄窗可换行 |
+
+构建目录仅同步 `x-video-ui.mjs` 和 `x-video.css`。云端任务接线、命名改动与插件属于开发中的其他范围。数据库结构、业务数据及本机配置无变更，跳过数据库备份。新归档增加一个同目录 HTML 文件；旧档仍可打开 Markdown，可在正式版更新后按需用既有「更新重抓」生成阅读版。主动作从默认 Markdown 阅读器改为浏览器打开离线 HTML。
+
+### 验证、发布与恢复
+
+- 开发版 `node --test --test-reporter=spec agent/tests/x-video.test.mjs agent/tests/x-article.test.mjs` 40 项通过；源代码构建、下载面板和标题栏隔离检查通过。
+- 使用 `node work/prepare-feiyue-article-html-release.mjs` 制作隔离候选。五个 JavaScript 模块及候选巡检脚本通过 `node --check`。用开发 Electron 的 `tools/run-electron-check.mjs` 运行候选 `tools/test-x-video-electron.mjs`，退出码 0，验证原有并行队列、Cookie、归档、新 HTML 真实加载本地 JPEG、Markdown 路径及 3 段视频路径复制、浅深色及 360 像素窄窗。候选测试提供模拟数据。 [开发复核](docs/reviews/X_ARTICLE_HTML_REVIEW_2026-11-29.md)
+- 按散列核对并备份 6 个源文件和 2 个构建文件，再原子替换。由绯月正常退出，等 5 秒确认原 PID 和 8765 释放，清除 `ELECTRON_RUN_AS_NODE` 后从相同 Electron 和正式目录启动。核对新 PID、监听和实装文件散列。
+- 若写入失败，恢复已替换的旧文件；启动异常可用同一前像恢复 8 个文件后受控重启。用户资料和现有归档随旧版继续使用。真实 X 原帖抓取、用户既有样本的更新重抓和系统浏览器实机效果待验证。
+
+花园登记使用单独确认的实际清单，Git 与远端状态随实际执行补记。
+
+### 实装回执
+
+2026-11-29 15:49:00 JST，旧实例 PID 30072 正常退出，等待 5 秒确认进程与端口释放后，独立启动同一正式目录的新实例 PID 44824。8765 `infoguide` 返回 HTTP 200，六个源文件和两个构建文件的 SHA-256 与隔离候选一致。安装前 X 下载为 0 个在途、0 个排队。备份位于 `G:\selftool\WebCharacter\work\feiyue-article-html-release-20261129\install-backup`。本次尚未提交或推送，花园登记待用户确认。真实 X 样本及用户旧文章的更新重抓待实机验收。
+
+花园草案 `feiyue-x-article-html-copy-20261129` 已按线上修订 248 只读制单。预定新增改善 #120、部署 #135 及明细 #230，归属网页角色组件 #16 → 绯月（桌面精灵）#61，版本拟从 35.7 更新到 35.8。确认摘要为 `72129991ecaa460f5e7a23372401d8d6e96458b11a61a6fe972c39bec90c6a2e`。草案在调用方，已向用户列出待确认条目。
+
+---
+
 ## 2026-11-29 绯月日志巡检、转录补拟与手记重试
 
 已安装至绯月 Windows 正式版。发布范围为五个桌面模块，涉及半岛故障冷却与兜底、转录补拟预算和错误码、手记重试让位，以及日志巡检按同次调用匹配恢复回执。
@@ -4092,3 +4206,278 @@ Git 发布归档提交 be15614d133d7735444a704209ddeba9b1504993 已推送并回�
   - REST API：`http://127.0.0.1:8765/infoguide` 就绪（version: 7, profile: `output/desktop-profile`）。
   - 技能路由：`feiyue-interaction`，24 项技能正常挂载。
   - 业务数据、历史日记与本地 SQLite 数据库无任何破坏，零配置迁移。
+
+
+## 2026-12-02 · Windows 绯月任务管理「待补充」保存修复
+
+### 需求、基线与候选
+
+用户反馈「检查下这个待补充改完了也不让保存是什么情况」，开发版验证后要求「更新」。部署目标为 `G:/selftool/.release-feiyue-handbook-desktop-20261120/personal-digital-companion`。源码来自 WebCharacter 的 `codex/workspace-checkpoint-20261120` 分支，开发基线 `ab96ac02e90b`，安装工作树 HEAD 为 `39fd098e40eb`。已按现有安装文件逐一比较，两个源文件与开发基线统一换行后相同，安装的页面副本与正式源脚本相同。候选清单 SHA-256 为 `3e8fa72070efbd5a44e79b0cd7a259c7b44f6764a0d9d63ba643803a7e1513e1`。
+
+| 安装文件 | 安装前 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 | 行为变化 |
+| --- | --- | --- | --- |
+| `desktop/conversation-transcription.mjs` | `f2ffe1cad337462f` | `e7c9c6a779fd00a1` | 旧版保存正文后保留 AI 的文字缺项。新版接受用户在原卡确认这些提示，重新检查前置关系，保留必填、格式、长度与状态校验。 |
+| `desktop/task-inbox-ui.mjs` | `58ced4be3e8828e1` | `89dee78e96693803` | 待补提示显示在编辑框上方，可点「保存并确认已补充」或「仅保存修改」。旧草稿可直接确认。 |
+| `output/desktop-bundle/task-inbox-ui.mjs` | `58ced4be3e8828e1` | `89dee78e96693803` | 安装窗口加载与源文件相同的候选。 |
+
+本次为纯代码修复。业务库、配置和加密格式沿用原状，现存待确认作业继续使用原编号。三个文件的安装前像和候选都在源码工作区 `work/feiyue-transcript-supplement-20261202/` 的 `before/` 和 `candidate/`。按纯代码规则跳过业务库备份。
+
+### 已执行的验证
+
+- 安装前的 `GET /infoguide` 为 REST v9，进程 29848，API 于 2026-12-01 19:52:57 JST 启动。命令行、桌面快捷方式「绯月桌宠」和登录项均指向该安装目录。资料目录 `output/desktop-profile` 是指向开发工作区原有资料的联接。已只读检查转录库，`PRAGMA quick_check` 返回 `ok`，待确认作业 1 条。
+- 在按实际安装基线建立的隔离副本执行 `node --test tools/test-conversation-transcription.mjs agent/tests/thread-confirm-settle.test.mjs`，20 项通过，失败及跳过均为 0。逐项执行 `node --check` 通过。
+- 两次从隔离候选启动 Electron，使用 `tools/run-electron-check.mjs tools/test-conversation-transcription-electron.mjs --mock`，深色登记场景另加 `--dark --registration`。分别验证旧草稿暂存、重开后直接确认，以及修改后一次确认。两次均在最终勾选后只提交一条链给隔离 Worker。
+
+### 更新、风险与恢复
+
+1. 临安装前重新核对正式主进程、8765、在途任务及三项前像。保存待确认作业加密内容的比对摘要。编辑提示的无损预览使用合成资料。
+2. 依清单替换三个文件，让已核实的桌宠主窗口正常退出。旧进程结束后等待 5 秒，核对进程与端口释放，清除 `ELECTRON_RUN_AS_NODE`，从原正式目录独立启动同一 Electron。主进程修改需重启生效。
+3. 核对新主进程命令行、启动时间、原资料目录、8765、三个实装摘要及原待确认作业。用安装文件和独立测试资料复测保存。真实草稿的最终生成由用户决定。
+4. 若安装文件变化，重新比对。若替换或启动失败，恢复本次已替换文件的前像，按同一退出、等待及启动流程恢复原版。保留工作区和正式版的其他改动。
+
+### 花园准备
+
+已按正式接口手册运行 `npm.cmd run db:sync-schema` 和 `prepare-garden-registration.mjs … inspect`。线上修订 254，唯一归属「网页角色组件」#16 → 「绯月（桌面精灵）」#61，功能版本 35.8。未找到同标题或同类待补充保存 Bug。成功后拟新增一条已修复 Bug、一条部署和对应的功能明细，版本 35.8 → 35.9。项目与功能定义、种子及落地、独立改善、平台、关系、映射和数据源无需更新。发布结果明确后以实际时间及当前编号制单，清单经用户确认后按原批次走 Git 和正式 REST。
+
+### 2026-12-02 JST · 正式安装回执
+
+用户回复「更新」。03:55:14 JST 安装验收通过。旧进程 PID 29848 正常退出，等待 5 秒并核对释放后，新进程 PID 4892 从原正式目录独立启动。重新读取的 `/infoguide` 为 HTTP 200、REST v9，资料目录与安装前一致。三个实装文件均与清单 SHA-256 匹配，清单摘要为 `3e8fa72070efbd5a44e79b0cd7a259c7b44f6764a0d9d63ba643803a7e1513e1`。
+
+安装前和重启后都有 1 条待确认作业。按编号和原加密负载计算的摘要相同，转录库完整性为 `ok`。随后从正式安装目录直接加载主进程模块、preload 和构建页面，用独立资料完成浅色「仅保存修改 → 重开原卡 → 保存并确认已补充」和深色「补写正文 → 保存并确认已补充」。两次均只在最后勾选生成时向隔离 Worker 提交一条链。用户原卡保留待确认。
+
+安装回执保存在源码工作区 `work/feiyue-transcript-supplement-20261202/install-receipt.json`，代码前像仍在同目录 `before/`。本次安装取已验证文件，源码改动尚未提交或推送。
+
+### 本次花园清单（已确认跳过登记）
+
+正式版更新成功后按实际结果制单。批次为 `feiyue-transcript-supplement-20261202`，修订 254，确认摘要 `3dbacdbcf2269b14135489de8d8e1789b4bc90589e431c5c41a560a28f815c66`。三条记录原值均为空，精确清单及逐步 SQL 保存在源码工作区 `work/feiyue-transcript-supplement-20261202/garden-draft/`。
+
+| 归属项目 | 归属功能 | 记录类型 | 标题 | 内容与版本 | 验收依据 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 网页角色组件 #16 | 绯月（桌面精灵）#61，既有 | 拟新增 Bug #41 | 转录卡片补完正文后仍不能勾选生成 | 普通、已修复。可保存并确认文字提示，旧草稿可直接确认。制单时间为 03:57:31 JST | 正式模块两种保存路径通过 | 已跳过 |
+| 同上 | 同上 | 拟新增部署 #138 | Windows 正式发布 | 实际部署时间 03:55:14 JST，同批成功标记 | 三项实装摘要和原待确认草稿核对一致，REST v9 正常 | 已跳过 |
+| 同上 | 同上 | 拟新增功能明细 #234 | 待补充保存修正 | 原拟关联部署 #138，版本 35.8 → 35.9 | 花园模型已核算拟议增量 | 已跳过 |
+
+用户看过完整清单后明确选择「本次跳过花园登记」。已确认跳过登记。未提交花园 SQL、未向 REST 入队，本次更新未增加花园版本。表中编号仅为当时制单的拟议值。项目与功能定义、种子及落地、独立改善、项目关系、平台及平台功能、链接及映射、数据源均无需更新。
+
+
+## 2026-12-02 JST · X 下载失败任务复制原始链接
+
+用户先提出“下载失败的内容我需要能获取下载连接”，本次明确“部署，不需要登记”。发布目标为绯月 Windows 正式版 `G:/selftool/.release-feiyue-handbook-desktop-20261120/personal-digital-companion`。本次已确认跳过花园登记。
+
+来源为 `G:/selftool/WebCharacter/personal-digital-companion`，分支 `codex/workspace-checkpoint-20261120`，开发基线 `ab96ac02e90b959f4e5919780e5b8f3435e0c01e` 加本次已验证的工作区改动。安装版源文件、两份已构建文件均已和基线核对。清单 SHA-256 为 `89ceff66856a724dc51748051ba4ee8d7de2841ac67a933f63c98e04806eb1f8`。完整文件摘要与原文件副本保存在 `G:/selftool/WebCharacter/work/x-download-link-release-20261202/manifest.json` 和同目录 `before/`。
+
+| 安装文件 | 原 SHA-256 前 12 位 | 候选 SHA-256 前 12 位 | 行为变化 |
+| --- | --- | --- | --- |
+| `desktop/x-video-host.mjs` | `e06bf6ba9db2` | `85559a93682e` | 新增复制操作。宿主按任务编号读取保存的完整 URL 并写入剪贴板。 |
+| `desktop/x-video-ui.mjs` | `e2d344c62692` | `7681d5d415f9` | 失败行原有重试和取消，现增加「复制链接」及行内成功反馈。悬停来源可见完整地址。 |
+| `desktop/x-video.css` | `0f70492daab1` | `de89eb434fd3` | 在窄窗口将失败行操作另起一行，长地址可省略显示。 |
+| `output/desktop-bundle/x-video-ui.mjs` | `e2d344c62692` | `7681d5d415f9` | 管理窗口实际载入的脚本。 |
+| `output/desktop-bundle/x-video.css` | `0f70492daab1` | `de89eb434fd3` | 管理窗口实际载入的样式。 |
+
+**兼容与风险。** 现有视频和文章失败记录都从已有 `url` 取值，复制保留任务状态。本次仅替换代码与界面资源，业务数据库、登录配置、Cookie 和下载目录均不需变更或备份。主进程操作要在重启后才生效。安装前检查正式实例和在途工作，防止误关其他实例或中断下载。
+
+**已执行的检查。** `node --test --test-reporter=spec agent/tests/x-video.test.mjs agent/tests/x-article.test.mjs` 得到 `pass 43`、`fail 0`。以正式依赖生成隔离候选，宿主和构建脚本均通过 `node --check`。清除测试进程的 `ELECTRON_RUN_AS_NODE` 后，从开发仓根目录运行 `node personal-digital-companion/desktop/node_modules/electron/cli.js personal-digital-companion/tools/run-electron-check.mjs work/x-download-link-release-20261202/verify.mjs candidate`。结果为 `PASS candidate`，实测两条合成失败任务、各自完整 URL、行内反馈和复制后的状态。使用隔离剪贴板，正式队列没有测试记录。开发阶段另测过浅深色、360 宽与托盘冷启动。部署前未做第三方独立复审。
+
+**安装与恢复。** 安装前 `/infoguide` 为 REST v9，PID 5004，端口、主进程、桌面快捷方式参数、登录项均指向同一正式应用。临更新前再只读检查 X 下载、执行任务、登记执行和转录的在途数量。按清单原子替换五项，正常关闭旧主窗口并等待 5 秒，核实旧主进程和 8765 已释放。清除 `ELECTRON_RUN_AS_NODE` 后，从原 Electron 独立启动同一正式目录，保留原启动参数。核对新进程、原资料目录、8765 和五项 SHA-256，再以 `verify.mjs installed` 从实装文件隔离点击验证。若更新或启动失败，用 `before/` 中对应原文件回退，依同一流程启动原版本。正式用户剪贴板与真实 X 帖子的联网下载留给日常使用。
+
+### X 失败任务链接的正式安装回执
+
+2026-12-02 17:23:56 JST 完成更新和首次健康检查。安装前 X 下载、正式任务、登记执行和转录均为 0 个在途。五项文件逐项替换并核对 SHA-256。旧主进程 5004 正常退出，等待 5 秒并核实旧实例与 8765 已释放后，独立启动同一正式应用。新 PID 为 38248，REST v9 于 17:23:55 JST 启动。部署脚本退出后再次访问 `/infoguide` 得到 HTTP 200，端口归属、启动目录和资料目录匹配。
+
+从已安装的宿主、预加载和界面资源运行 `verify.mjs installed`，得到 `PASS installed`。独立测试队列的旧视频与文章各复制一次，完整地址均匹配所选行，按钮显示成功，两条任务仍为失败。另从正式目录运行 `test-menu-first-show-electron.mjs xmanage tray normal`，结果为 `PASS xmanage tray normal { created: 1, loads: 1, shows: 1 }`。两项巡检均退出 0。巡检进程退出时有 GPU 诊断日志及既有加密 API 弃用提示。测试未改用户剪贴板。
+
+回执位于 `G:/selftool/WebCharacter/work/x-download-link-release-20261202/install-receipt.json`。本次为本机安装，源码改动尚未提交或推送。已确认跳过花园登记，本次没有创建登记批次。
+
+
+## 2026-12-05 JST · Windows 绯月暂时停用 Gemini API
+
+用户要求「按只解除 Gemini API，从底层直接返回gemini暂时被排除，理由：扣费明显快于预期。立即开发并更新正式版」，后补充「先停用」。该次更新只装入 `desktop/ai-gateway.mjs`，发布目标为 `G:/selftool/.release-feiyue-handbook-desktop-20261120/personal-digital-companion`。
+
+- 来源为 WebCharacter 的绯月子项目，开发基线 `ab96ac02e90b959f4e5919780e5b8f3435e0c01e`。实际安装前 SHA-256 为 `DD447B63D3C685F6708459BF917A0C9F789248FBAC7B363762E1497FF72D0818`，候选为 `264B07A92A8CC7A5E36AC780C0D240DBFE1BDC26D6B72D439C5B21CA43E3D322`。候选和前像保存在 `G:/selftool/WebCharacter/work/feiyue-gemini-api-pause-20261205`。
+- Gemini 官方兼容接口和原生生图接口在发送前从同一处返回 `GEMINI_EXCLUDED` 和用户指定原因，已有密钥也视为 Gemini 不可用。文字自动路由跳过 Gemini，陪练可以继续尝试 DeepSeek 官方，截图视觉依靠既有 AGY CLI，绯月普通生图选择本机 ComfyUI。动画生成器通过原借用接口读取明确的停用原因。AGY CLI、半岛和 DeepSeek 的配置及调用方式沿用现行实现。
+- 本次为纯主进程代码更新。资料目录、登录参数、密钥、业务数据结构和借用 REST 契约沿用现行值。动画生成器的 Gemini 生图及图像补全暂时不可用，截图和文字任务的备用通道减少一条。
+- `node --check desktop/ai-gateway.mjs` 和改动文件的 `git diff --check` 通过。网关边界、半岛冷却与转录预算、图像任务 13 项通过。云端路由、底层文字与视觉阻断和借用回执 7 项通过。半岛排除及取消和缺密钥 2 项通过。验证使用夹具，不发真实 Gemini 请求。普通沙盒的回环接口测试返回 `EACCES`，安装时从已核实的正式回环入口复验。因当前 Windows 账户限制未做 AGY CLI 实测，也未发起付费模型或真实生图测试。开发复核由主会话完成，未执行第三方独立复核。
+- 安装时核实 8765、正式进程路径、原资料目录和在途计数。仅替换候选文件，正常退出，等待 5 秒并核对旧实例及端口释放，清除 `ELECTRON_RUN_AS_NODE` 后按原参数独立启动。用正式 REST 核实实例、实装摘要和一条合成的借用回执。启动异常先排查并保留停用文件。未来获准恢复 Gemini 时，可按同样的替换与重启顺序恢复已核实的前像。
+- 花园登记以实际验收结果和线上现值为准，取得具体清单确认后提交。该停用动作已获用户明确授权。
+
+### Windows 正式停用回执
+
+2026-12-05 00:34:24 JST 完成安装和复验。安装前 X 下载、正式任务、登记执行和转录均为 0。旧 PID 4476 正常退出，等待 5 秒并核实释放后，PID 38832 以原参数启动。正式 REST v9、原资料目录和网关 SHA-256 均匹配。实际借用的合成任务直接回执「Gemini 暂时被排除，理由：扣费明显快于预期」。安装脚本退出后独立复查端口与实例成功。
+
+实装文件的离线回放确认 Gemini 文字、视觉、生图均在发请求前返回停用原因，半岛失败路径跳过 Gemini，陪练可继续到模拟的 DeepSeek 官方候选。合计 23 项相关 Node 检查通过。受账户环境限制未实测 AGY CLI。Git 与花园批次留待后续，现有登记照常由正式 REST 提供。
+
+
+## 2026-12-05 JST · 绯月暂停主动看屏，按需本机识图
+
+用户要求「那先停掉自动看屏，有需要识图时走本地模型，截图每次先压缩成jpg。」目标为正式 Windows 安装版。开发 Git 基线 `ab96ac0`，按实际安装摘要比对。查阅项目开发指南、全局框架约定和备忘录索引，复用已安装的 llama.cpp、Qwen3.5 4B 和视觉投影。独立项目备忘录未找到。
+
+主动任务从入口移除视觉，继续纯文字思考。手动截图和附件识读才启动 CPU 离线视觉进程，模型只监听回环，处理完退出。截图复用原 JPEG 编码和单张 4 MiB 上限。没有数据库、配置或外部接口变更。相关 Node 测试 26 项通过，合成 JPEG 经真实本机模型 9082ms 正确识别红色。AGY CLI 未实测，未捕获用户画面，未执行第三方复核。
+
+安装前检查在途任务和摘要。替换网关、桌宠壳、主动思考模块及新增本机视觉文件，正常退出后等 5 秒，确认释放端口并按原参数启动。若需回退，以本发布目录的三份前像和新增清单逐项恢复，新增文件仅在摘要匹配时移除，再受控重启。恢复前像会重新接通旧视觉入口。花园具体清单另待确认。
+
+文件前后摘要如下。
+
+- ai-gateway.mjs 74AF007A1BD44BF76A0B470DEEC2BE049F3C54B46F1268CEA27E5D1611A0BAC8
+- shell.mjs 11834F03D8DC385D976E17B36EA11A7C1FDAF527D40B9C0CBD5BC0E84CA45490
+- scene-curiosity.mjs 4F2A911446BCD6570D36AF9E8AA98846C77DBAACD35809F1CB6A21DF781965F0
+- local-vision.mjs 6DC3F47DBE1158512738205CEF78E5E74EF0B64D421919FCDA6C28EC1D71F792
+
+00:46:31 JST 正式版重启，REST v9 复查通过。正式文件用合成截图从 JPEG 编码到离线回答返回蓝色。
+
+### 2026-12-05 JST · 两条绯月视觉更新的花园回读
+
+用户已确认两条登记及第二条的原句。正式 REST 两批均完成并独立回读。归属「网页角色组件」#16 →「绯月（桌面精灵）」#61。停用 Gemini API 为部署 #138、明细 #234，版本 35.8 → 35.9。关闭主动看屏并按需本机识图为部署 #139、明细 #235，版本 35.9 → 36.0。线上修订 256，第二条末尾逐字核对通过。执行用 Git 提交为 a612cb951801faf89e1ac4d00f469db70375e6a2 和 e39b37c67f76d374afd130c1610d1a53112e05bd。
+
+两批已从正式 REST 签收。主项目测试 844 项通过，Wrangler dry-run 通过。两份精确 SQL 及清单从独立工作树同步到远端 main，回读指向 3d3533ae4b572e9487bfe17377f60002da439738。原工作树未进行合并，已有本地改动保留。
+
+## 2026-12-05 JST · Windows 绯月半岛识图候补
+
+用户要求「现用这个替换原有gemini的路子」「这一组使用bandao_api_high_key 这个key」「专门给图像识别」。本次目标是 Windows 正式安装树 `G:/selftool/.release-feiyue-handbook-desktop-20261120/personal-digital-companion/desktop`。来源为 WebCharacter 绯月子项目，Git 基线 `ab96ac02e90b959f4e5919780e5b8f3435e0c01e`，四件正式基线和候选的 SHA-256 在 [manifest.json](../work/feiyue-bandao-vision-20261205/manifest.json)。
+
+| 文件 | 安装前 | 候选 |
+| --- | --- | --- |
+| `desktop/ai-gateway.mjs` | 原云端视觉函数仍指向已暂停的 Gemini | 半岛 `deepseek-v4.1-flash` 视觉客户端通过专用凭据单次读取 JPEG，审计保留请求和回执元数据并省略图像字节 |
+| `desktop/screen-question-client.mjs` | 本机识读未取得答复时返回错误 | 允许兜底的请求在完成原有归档和压缩后调用半岛，记录回答或错误，以及本机、云端耗时 |
+| `desktop/screen-question-host.mjs` | 截图与图片问答只有本机视觉入口 | 仅用户主动提交的普通图片问答进入候补路径，附件登记及询问补图保留原策略 |
+| `desktop/shell.mjs` | 仅装配本机视觉 | 有专用凭据时为手动问答装配半岛视觉候补，主动思考继续纯文字 |
+
+普通半岛文字继续使用普通凭据，Gemini API 维持停用，桌面生图沿用原路线。既有资料库、外部 REST 契约、常驻服务和登录目标沿用当前值，无业务库变更。一次实际候补会把当前问题和 JPEG 发给半岛。专用凭据缺失时可继续在本机识读。半岛 502、超时或未能识别时沿用现有失败与重试入口。
+
+实装差异、四个模块语法检查与 `git diff --check` 已核对。76 项相关 Node 回归通过。01:06:05 JST，独立问答客户端用专用凭据经候选网关识别一张合成 JPEG，收到 HTTP 200 并正确识别四个色块。正式安装后的真实窗口、受控启动、接口与新进程回执待验收。本轮未执行第三方独立审核。[验证与边界](docs/reviews/BANDAO_VISION_REVIEW_2026-12-05.md)
+
+安装获准后先核对 `/infoguide`、正式应用路径、资料目录、在途任务和四件基线。在正式树补入本次发布记录，核对候选摘要并逐件替换。让旧实例正常退出，等待 5 秒，核实旧进程、单实例占用和 8765 已释放。用当前 Windows 用户环境为独立启动进程提供专用凭据并清除 `ELECTRON_RUN_AS_NODE`，沿原参数启动。重新核对进程、资料目录、REST v9 和文件摘要，从实装模块用合成 JPEG 验证本机优先与半岛候补。安装或验收异常时核对前像和现有摘要，恢复这四件正式文件，再按同一退出与启动顺序检验。
+
+花园按既有「网页角色组件 → 绯月（桌面精灵）」的发布规则，实际结果核实后准备清单，用户确认后登记。源码提交和推送另按用户指令执行。
+
+### 正式安装与验收回执
+
+用户明确要求「更新，登记」。2026-12-05 01:19:09 JST 完成正式安装和受控重启。安装时下载、正式任务、登记执行和转录均为 0 个在途。旧 PID 9560 正常退出，等待 5 秒并核实旧进程、单实例锁和端口释放后，从原目录独立启动 PID 31068。实装摘要、原资料目录及 REST v9 均匹配，安装脚本退出后再次核对 8765 的监听归属。
+
+01:22:08 JST 从正式版模块和界面资源打开隔离 Electron 问答窗口。模拟本机回答成功时零出站，模拟本机无法识图时用专用凭据发出 1 次合成 JPEG 请求，收到 HTTP 200，四个色块顺序匹配，网关耗时 3029 毫秒。正式接口结构同步通过。验收使用合成图和隔离窗口，实际用户桌面交互由用户操作。验收回执为工作区 [install-receipt.json](../work/feiyue-bandao-vision-20261205/install-receipt.json) 与 [installed-vision-probe.json](../work/feiyue-bandao-vision-20261205/installed-vision-probe.json)。源码未提交。花园清单按实际线上数据确认后提交。
+
+### 半岛识图花园登记回执
+
+用户对本次具体清单回复「提交」。批次 `feiyue-bandao-vision-20261205` 于 2026-12-05 01:34:20 JST 完成。独立回读线上修订 257，核实「网页角色组件」#16 →「绯月（桌面精灵）」#61 的发布成功部署 #140、明细 #236、部署时间及备注，版本 36.0 → 36.1，同一批次登记一次。[回读回执](../work/feiyue-bandao-vision-20261205/garden-verified.json)
+
+确认清单与精确 SQL 共两件，实际执行提交 `64a31dffb4129d23513577a2d7b9bc48e1cd6f5a`。隔离工作树的相同文件推送至主站 `main`，回读最终提交 `9ed5fe47eb22b269a5124f960249372663b7902b`。主站 844 项测试通过，连接既有地理素材后 Wrangler dry-run 通过并核对 566 个几何文件。[Git 回执](../work/feiyue-bandao-vision-20261205/garden-git-receipt.json)
+
+01:36:24 JST 已通过正式 REST 签收批次，重新读取确认签收已保存。[签收回执](../work/feiyue-bandao-vision-20261205/garden-ack-receipt.json)
+
+
+## 2026-12-05 JST · 绯月 AGY CLI 自动选择轻量中度模型
+
+状态为 2026-12-05 16:17:51 JST 正式安装生效，模型和任务日志验收通过。Windows 实际安装根目录为 `G:/selftool/.release-feiyue-handbook-desktop-20261120/personal-digital-companion`。源码来自 `G:/selftool/WebCharacter/personal-digital-companion` 的 `codex/workspace-checkpoint-20261120`，Git 基线 `ab96ac02e90b959f4e5919780e5b8f3435e0c01e`。
+
+用户要求检查 AGY 路径和记录，将 WSL2 CLI 与绯月切到当前可用的轻量中度模型，并让绯月随可用模型清单自动更新。实际 WSL2 路径 `wsl://agy-wsl/home/agy/.local/bin/agy` 可读版本 `1.5.25`。绯月最后一条 AGY 直接完成记录为 11 月 30 日 22:49:30。12 月 1 日 19:55:27 首见 `gemini-3.8-flash-low` 被拒绝。12 月 1 日至 5 日 15:32 的通信日志记录 611 次半岛兜底完成、101 次工作任务最终失败。该批工作任务失败的同时有 `DEEPSEEK_HTTP_502` 兜底错误。时刻均为 JST。
+
+### 候选范围与兼容性
+
+| 文件 | 原行为 | 候选行为 | 安装前 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 |
+| --- | --- | --- | --- | --- |
+| `desktop/agy-cli-client.mjs` | 冷启动、预热、会话和借用固定旧模型 | 查询同一 AGY CLI 可用清单，自动匹配轻量 Medium。20 分钟后按需重查，型号被拒绝时刷新并重试一次 | aab982ac739eb2e1 | 7c883bfdca9829aa |
+| `desktop/agy-local-model.mjs` | 本机与专聊默认传入旧模型，任务回执只标 AGY 版本 | 默认通过共享选型，工作与批处理回执记录传给 CLI 的 ID | 7741ffd9ca119a8b | e186db95185b97ee |
+| `desktop/vision-client.mjs` | AGY 识图固定旧型号 | AGY 识图公共调用使用相同缺省策略 | 073f9514469b8a5f | 1524ebd844a84228 |
+
+三个安装基线文件的完整摘要和候选位于源码项目 `output/agy-model-auto-20261205/manifest.json`，该文件 SHA-256 为 `be5dfc718e45c3d759358600e891b2e16cd671f4bd9dd0a86d2b65ee3c0e45fa`。正式模块依赖与已测试的 `ai-schema.mjs` 和 `ai-execution-round.mjs` 逐字节一致。安装仅需替换三个主进程模块。无业务数据库结构、数据迁移、资产构建或额外依赖。WSL2 用户偏好已经单独设为 `Gemini 4 Hydrogen (Medium)`，普通新终端状态栏已回读。绯月的启动策略读取目录并在调用时传入所选模型。陌生品牌缺少轻量标记时使用 CLI 默认中度策略，额度及其他原兜底规则仍适用。
+
+### 实测与待验收
+
+- `node --test` 跑 AGY 客户端、待命、半岛兜底、专聊、借用、桌面问答和网关约束七个测试文件，42 通过、0 失败。模拟清单已验证上架新版、旧型号拒绝后重新执行、显式指定型号、缺少轻量项。
+- `wsl.exe -d agy-wsl -- /home/agy/.local/bin/agy models` 包含 `gemini-4-hydrogen-medium`。候选的真实冷启动、预热、绯月工作任务及日志回调通过，工作回执字段 `agy_model` 为该型号。候选三个模块 `node --check` 通过。
+- 正式安装与重启后的菜单、真实日志、新实例待核实。CLI 公开清单以名称表示档位，无统一的轻量元数据。详见[设计](<G:/selftool/WebCharacter/personal-digital-companion/docs/AGY_MODEL_SELECTION.md>)与[复核](<G:/selftool/WebCharacter/personal-digital-companion/docs/reviews/AGY_MODEL_SELECTION_REVIEW_2026-12-05.md>)。
+
+### 安装、验收与恢复
+
+1. 获准后核实正式进程的命令行、运行账户和资料目录。按候选清单逐个复算已安装文件与候选摘要，保留三个文件的恢复副本，再更换文件，核对新摘要。
+2. 由绯月原有「退出」动作完成在途任务和退出。等待 5 秒，并确认旧进程、单实例锁和 8765 已释放。在原 Windows 用户上下文清除 `ELECTRON_RUN_AS_NODE`，用记录的快捷方式或原命令启动独立正式进程。
+3. 核对进程、应用路径、原资料目录和 `GET /infoguide`。从「测试 AGY CLI 推理」以及一项无私人资料的结构化测试确认成功，再读新产生的任务日志，验证实际型号、耗时和是否兜底。
+4. 任一步失败时恢复三个原文件，按同样的退出、等待和启动顺序恢复。可单独从 WSL2 用户设置删除本次新增的 `model` 键，恢复原 CLI 用户偏好。
+
+本次属于「网页角色组件 → 绯月（桌面精灵）」的发布修复。上次确认版本为 36.1，成功发布按实际基线上调 0.1。待核对线上现值及实际安装结果，再展示对应部署明细、无需更新项和版本前后值，确认后登记并保存回执。候选阶段不写生产花园。
+
+
+### 正式安装回执与实装验收
+
+用户确认本次安装并重启，要求检查实际模型和任务日志。2026-12-05 16:14:52 JST 三个目标文件安装后 SHA-256 全部与审核清单一致，恢复副本位于 `output/install-backup-agy-model-auto-20261205-161332`。旧 PID 7804 于 16:14:58 正常退出，等待 5 秒后确认 8765 已释放。首次启动未回报本机接口，随后以独立 Electron 进程从同一正式目录恢复。新 PID 33204 的 REST v9 于 16:17:51 JST 开始监听，资料目录沿用原路径。初次文件替换因 PowerShell 对空恢复路径的绑定失败，核验原文件和备份后改用带恢复路径的原子替换。
+
+正式实例的待命进程和借用测试进程都实际传入 `gemini-4-hydrogen-medium`。通过正式 `POST /v1/borrow` 提交合成测试 `agy-model-auto-acceptance-20261205`，回读 `done`，固定标记答复正确，推理用时 6657 毫秒。
+
+| JST | 正式任务日志 | 型号 | 耗时 | 结果 |
+| --- | --- | --- | --- | --- |
+| 16:17:53 | 第 883 行 AGY CLI 已就绪 | CLI 1.5.25 |  | 已就绪 |
+| 16:19:35 | 第 897 行工作任务完成 | `gemini-4-hydrogen-medium` | 6746 毫秒 | AGY 直接完成 |
+| 16:19:48 | 第 899 行工作任务完成 | `gemini-4-hydrogen-medium` | 12796 毫秒 | AGY 直接完成 |
+
+日志来自 `F:/feiyuememory/2026/2026-12/2026-12-05/日志/任务通信.jsonl`。实装验收以正式 REST 合成测试和正式任务回执为准。代码与验证说明保留在原工作区，尚未提交或推送。花园批次拟用 `feiyue-agy-model-auto-20261205`，具体清单另待确认。
+
+
+补充回读到 16:20:55 JST。第 917、919、921、923 行四个批处理任务均由 \`gemini-4-hydrogen-medium\` 直接完成，耗时分别为 5840、2965、3576、5592 毫秒。
+
+### 花园登记清单
+
+已核对线上修订 257。「网页角色组件」#16 下的「绯月（桌面精灵）」#61 当前版本为 36.1。本次发布成功，拟新增部署 #141、发布明细 #237，生效时间为 2026-12-05 16:17:51 JST，拟升至 36.2。草案及 SQL 存在源码项目 \`output/agy-model-auto-20261205/garden-draft/\`，审核摘要为 \`c3eb31cca91ccd57425c0cf7c85575da48da7ca37f2c4dfdef9f954cbda1540c\`。用户已确认按该清单登记。
+
+
+### AGY 自动选型花园登记回执
+
+用户确认按原清单登记。批次 `feiyue-agy-model-auto-20261205` 于 2026-12-05 16:36:05 JST 完成。登记步骤 16:35:59 JST 已核验。独立回读修订 258，项目 #16、功能 #61、部署 #141、明细 #237、生效时间及备注与确认清单一致。功能版本 36.1 → 36.2，结果为发布成功。
+
+本地执行提交 `dff707e2fd3ddd101219f33537010fd797c099f1`。主站本地和远端历史此前分叉，本次两个登记文件基于远端现值单独快进，`origin/main` 回读为 `a0be9064740862be2eec778ed457680ec79121b0`，两份文件逐一比对 Git blob 一致。回执于 2026-12-05 16:41:34 JST 通过本机接口签收并回读。
+
+### AGY 型号失效原因与应对
+
+原 WSL2 执行路径可正常读取 CLI 版本。绯月旧代码为推理固定传入 `gemini-3.8-flash-low`，该型号从本机 AGY 可用清单移除后，推理会返回 `invalid model`。版本检查继续显示「已就绪」，直到有任务提交才暴露型号已失效。首次失败记录为 2026-12-01 19:55:27 JST。
+
+WSL2 的交互式 AGY 偏好已设为 Hydrogen Medium。绯月恢复后在正式待命、借用和工作任务中使用 `gemini-4-hydrogen-medium`。启动和缓存到期后按需读取 `agy models`，优先选择当前可用的轻量中度型号。型号因下线被拒绝时刷新清单并重试一次。清单没有可识别的轻量项时，由 CLI 选择并请求中度思考。已完成的工作和批处理记录实际传给 CLI 的型号。
+
+
+## 2026-12-05 JST · 移除绯月 AGY 的 Gemini 兜底
+
+状态为 2026-12-05 JST 已安装并通过运行验收。用户已确认本次 Windows 正式安装及重启。用户原话「绯月的agy cli接口里似乎有gemini兜底，把兜底逻辑去掉」。发布目标为 Windows 正式版 `G:/selftool/.release-feiyue-handbook-desktop-20261120/personal-digital-companion`。源码为 `G:/selftool/WebCharacter/personal-digital-companion`，Git 基线 `ab96ac02e90b959f4e5919780e5b8f3435e0c01e`。
+
+实际正式任务日志的 12 月 5 日 00:04:50、00:04:53、00:06:04、00:25:40 JST 记录四次 AGY → 半岛 → Gemini。旧代码的普通文字和结构化请求均可进入该路径。对练还有显式 Gemini 候选。安装版 AGY 在无法确认轻量 Medium 时省略了型号参数，有机会使用 CLI 的其他默认模型。
+
+### 变更与文件摘要
+
+| 安装文件 | 变更前 | 候选行为 | 安装基线 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 |
+| --- | --- | --- | --- | --- |
+| `desktop/ai-gateway.mjs` | AGY 失败转半岛后，半岛可转 Gemini；对练有 Gemini 候选 | AGY 交给半岛后禁止再转其它提供商，对练顺序为 AGY CLI、半岛、官方 DeepSeek | c15fc8c75038bebe | f29df5dc2c678b20 |
+| `desktop/agy-cli-client.mjs` | 找不到轻量 Medium 时使用 CLI 默认 | 冷启动、待命、会话和借用要求明确选择型号，无法确认时返回 `AGY_LIGHT_MODEL_UNAVAILABLE`。失效型号按实时清单重选一次 | 7c883bfdca9829aa | a82b5757dd2ffa21 |
+| `desktop/study-ui.mjs` | 等待提示包含 Gemini | 提示显示实际的三家顺序 | f14b89e543e23931 | 4422103705c04002 |
+| `output/desktop-bundle/study-ui.mjs` | 正式对练窗口读取旧提示 | 与候选源文件逐字节一致 | f14b89e543e23931 | 4422103705c04002 |
+
+候选与实装基线全量摘要在源码项目 `output/agy-no-gemini-20261205/manifest.json`，清单 SHA-256 为 `445d241e9a4e9b1778719ecb2bb999ab57e2b5dbbf59e892ffb3eddbb884c4e0`。纯代码与界面文案更新，沿用现有资料、权限及数据库结构。AGY 与半岛均失败时，普通任务会收到 AGY 错误，原失败留在任务通信日志。对练继续使用第三段官方 DeepSeek。
+
+### 实测与待验收
+
+1. 模拟启用 Gemini 的隔离对照包含文字和结构化请求。实装前像两次半岛 502 后触及 Gemini 替身两次，候选触及零次。全程为内存模拟，无实际 Gemini API 请求。
+2. 61 个专项 Node 用例全部通过。覆盖无轻量档时的冷启动、会话、待命、借用，覆盖型号退役重试、半岛故障、额度、对练顺序及回环接口。真实 WSL2 运行候选通过 AGY 1.5.25，选中 `gemini-4-hydrogen-medium` 并得到结构化结果。
+3. 对练窗口和标题栏独立 Electron 回归均为退出码 0。四项候选源码检查通过。命令、发现及限制见 [开发复核](/G:/selftool/WebCharacter/personal-digital-companion/docs/reviews/AGY_GEMINI_FALLBACK_REVIEW_2026-12-05.md)。正式重启后的进程、正常请求和任务日志待安装验收。
+
+### 安装与恢复
+
+1. 获准后核对运行实例的实际应用目录、拥有者、资料目录与端口。逐一复算评审清单中的现有及候选摘要，保留四个原文件的恢复副本，原子替换并复算安装摘要。
+2. 让旧绯月正常退出，等待 5 秒并确认旧进程、单实例锁和 8765 释放。清除 `ELECTRON_RUN_AS_NODE`，以独立非沙盒 Electron 从已核验的正式路径直接启动。
+3. 核对 `GET /infoguide`、正式进程和资料目录。用正式 AGY 借用入口做一条无个人内容的合成请求，并读取启动后任务日志中的 `agy_model`。对练等待提示核对三家顺序。Gemini 不可达的异常链使用隔离模拟验收。
+4. 如安装或启动出现故障，按恢复副本回退相同四项并采用同一退出等待流程重新启动。发布结果明确后再准备既有「网页角色组件 → 绯月（桌面精灵）」的花园登记清单，按实际成功结果及版本另行确认。
+
+### 正式安装与验收
+
+- 18:28:48 JST 完成四项实装替换，SHA-256 均与候选清单一致。18:28:54 旧实例正常退出。等待五秒并确认 8765 端口释放后，从正式目录独立启动。
+- 首个新实例于 18:29:01 响应，随后本机 HTTP 接口出现超时。18:34:31 启动的正式实例（PID 5704）恢复响应，资料目录仍为正式目录的 `output/desktop-profile`，REST 为 v9。未确定首个实例超时原因。后续正式借用、计划工作和 18:39 的接口复查均通过。
+- 正式 `POST /v1/borrow` 的合成请求返回预期标记，用时 7435 毫秒。实际待命和隔离借用进程均使用 AGY CLI 1.5.25 和 `gemini-4-hydrogen-medium`。
+- 截至 18:39:24，正式 `任务通信.jsonl` 自 18:34:31 起共 29 条可读记录。第 1084 行在 18:34:33 记录 AGY CLI 就绪，第 1093、1095 行分别在 18:35:37 和 18:35:50 记录 Hydrogen Medium 完成工作任务。该时段 Gemini API 兜底为 0。
+- 另在隔离进程中加载 SHA-256 核对过的实装代码，并让 Gemini 替身可用。模拟 AGY 失败、半岛返回 502 后，普通文字和结构化请求共留下两条失败回执，对练直接转官方 DeepSeek 替身，Gemini 请求为 0。无合适轻量中度型号的借用返回 `AGY_LIGHT_MODEL_UNAVAILABLE`。
+- 原文件恢复副本位于正式安装目录内的 `output/install-backup-agy-no-gemini-20261205-182847`。源码项目 `output/agy-no-gemini-20261205` 保存安装回执、正式借用回执、日志核对和隔离回放。源码改动处于 Git 工作区。
+
+### 移除 Gemini 兜底的花园登记回执
+
+用户对完整清单回复「登记」。批次 `feiyue-agy-no-gemini-20261205` 于 2026-12-05 18:44:49 JST 完成。独立回读修订 259，核实「网页角色组件」#16 →「绯月（桌面精灵）」#61 版本由 36.2 升至 36.3。发布成功记录 #142、明细 #238，发布时刻 2026-12-05 18:34:31 JST。归属、备注和版本与确认清单逐项一致，同一批次仅一条发布记录。
+
+实际执行提交 `9c04083a1fe0739cf988fe88d783663a14961ce6`，仅含已确认的 JSON 清单和精确 SQL。确认摘要 `ff7cd4ae54583b4970b873218f6f3800e1cbb964e96357261c76542efd9d903f`。
+
+[正式批次回执](/G:/selftool/WebCharacter/personal-digital-companion/output/agy-no-gemini-20261205/garden-job-receipt.json) [独立回读](/G:/selftool/WebCharacter/personal-digital-companion/output/agy-no-gemini-20261205/garden-production-proof.json)
+
+签收时间为 2026-12-05 18:47:36 JST，已通过同一批次 GET 复核签收。主站两文件提交已同步到 `origin/main`，回读到 `367eee4cbbf356552bf86e0de35fbc9393633a80`。文件内容与实际执行提交完全一致。独立工作树中主站测试 844 项通过，Wrangler dry-run 通过并核对 566 个地理文件。
+
+[签收回执](/G:/selftool/WebCharacter/personal-digital-companion/output/agy-no-gemini-20261205/garden-ack-receipt.json) [Git 同步回执](/G:/selftool/WebCharacter/personal-digital-companion/output/agy-no-gemini-20261205/garden-git-remote.json) [Git 同步检查](/G:/selftool/WebCharacter/personal-digital-companion/output/agy-no-gemini-20261205/garden-git-checks.json)

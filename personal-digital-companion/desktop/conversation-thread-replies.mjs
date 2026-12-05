@@ -136,7 +136,8 @@ export function createThreadReplies({store,model,cloud,deepseekReply,activeQuest
     }else if(pending[0].handled){
       result=await command?.(id,pending[0],signal);
     }else{
-      const quoted=direct?null:await reference?.(id,pending,signal);
+      const quoted=direct||line.kind==='question'&&pending.some(message=>message.knowledgePrivate)?
+        null:await reference?.(id,pending,signal);
       if(quoted)result=quoted;
       else if(line.kind==='question'){
         const input=await context(id,pending,signal,settings);
@@ -197,8 +198,8 @@ export function createThreadReplies({store,model,cloud,deepseekReply,activeQuest
         if(privateKnowledge)result.extra={...result.extra,knowledgePrivate:true};
       }
     }
+    if(lifecycle.signal.aborted||store.get(id)?.closed!==null)return false;
     if(!result?.reply?.trim())throw Error('这组发言还没有取得回复');
-    if(lifecycle.signal.aborted)return false;
     if(result.next==='结束'&&store.pending(id).length!==ids.length){
       if(line.kind==='question')return store.finish(id,ids,result.reply,false,result.extra);
       return true;

@@ -7,8 +7,11 @@ import test from 'node:test';
 import {createKnowledgeStore} from '../../desktop/knowledge-store.mjs';
 import {createKnowledgeBackups,knowledgePeriods} from '../../desktop/knowledge-backups.mjs';
 import {createKnowledgeRuntime,explicitKnowledgeRule} from '../../desktop/knowledge-runtime.mjs';
+import {createKnowledgeResearch} from '../../desktop/knowledge-research.mjs';
+import {analyzeKnowledgeSources,searchKnowledgeSources} from '../../desktop/public-search.mjs';
 import {createConversationThreads} from '../../desktop/conversation-threads.mjs';
 import {createThreadReplies} from '../../desktop/conversation-thread-replies.mjs';
+import {createPersonalityNags} from '../../desktop/personality-nags.mjs';
 
 const positive={title:'月报存放',aliases:['未定稿报告'],definition:'月报是月度报告',cases:[{when:'未定稿',do:'放草稿区'}]};
 const privateText='合成知识隐私见证_6b1e52ed';
@@ -170,7 +173,7 @@ test('三种目录每页六条，待确认按类型筛选，搜索后按匹配�
   const {store}=fixture(t).profile('catalog');
   for(const [kind,body] of [['positive',positive],['negative',negative]]){
     for(let index=0;index<8;index++){
-      store.saveCard({kind,body:{...body,title:kind+'目录 '+index,aliases:[index<7?'常用':'专项']}});
+      store.saveCard({kind,body:{...body,title:kind+'目录 '+index,aliases:[(index<7?'常用':'专项')+index]}});
       for(let occurrence=0;occurrence<3;occurrence++)store.record({kind,source:kind+'/'+index+'/'+occurrence,
         point:'案例 '+index,title:kind+'案例 '+index,evidence:'独立实例 '+occurrence});
     }
@@ -182,6 +185,438 @@ test('三种目录每页六条，待确认按类型筛选，搜索后按匹配�
   }
   assert.equal(store.items({view:'pending'}).pages,3);
   assert.equal(store.items({view:'pending',page:3}).rows.length,4);
+});
+
+const meatSource={title:'多肉植物测试资料',snippet:'多肉植物在叶、茎或根中储水，园艺爱好者也会称为肉肉。',
+  url:'https://example.org/gardening/succulents'};
+const meat=({fits=true,contradicts=false}={})=>({title:'多肉植物',aliases:['肉肉'],definition:'在叶、茎或根部储水的植物。',
+  action:'这里指窗台上那盆多肉植物。',curiosity:'我猜这能帮我听懂你说起窗台植物时的昵称。',sameConcept:true,
+  explains:true,fits,contradicts,reference:1,question:'这里的「肉肉」指窗台植物吗？'});
+
+test('肉肉：指定查询写入一张卡，别称查重，双向引用和筛选提取指向同一 ID',async t=>{
+  const {store}=fixture(t).profile('meat');
+  let searched=0;
+  const research=createKnowledgeResearch({store,model:{memory:async()=>meat()},inspect:async()=>({state:'continue'}),
+    search:async(term,...args)=>{assert.equal(term,'肉肉');assert.equal(args.length,1);searched++;return {sources:[meatSource]};}});
+  const result=await research.run({term:'肉肉',context:'窗台有一盆肉肉。',manual:true});
+  assert.equal(result.state,'saved');
+  assert.equal(store.card(result.id).body.title,'多肉植物');
+  assert.deepEqual(store.card(result.id).body.aliases,['肉肉']);
+  assert.deepEqual(store.named(['肉肉','多肉植物','不存在'],'positive').map(row=>row.id),[result.id]);
+  assert.equal((await research.run({term:'肉肉',manual:true})).id,result.id);
+  assert.equal((await research.run({term:'多肉植物',manual:true})).id,result.id);
+  assert.equal(searched,1);
+  assert.throws(()=>store.saveCard({kind:'positive',body:{...positive,title:'肉肉',aliases:[]}}),/已属于/);
+  const related=store.saveCard({kind:'positive',body:{...positive,title:'窗台养护',aliases:[],links:['肉肉']}});
+  assert.equal(store.detail(related.id).links[0].id,result.id);
+  assert.equal(store.detail(result.id).backlinks[0].id,related.id);
+  assert.equal(store.items({view:'index',query:'肉肉'}).rows[0].id,result.id);
+  const [batch]=store.extract({query:'肉肉'});
+  assert.equal(batch.backlinks[0].id,related.id);
+  const row=store.card(result.id);
+  store.saveCard({...row,body:{...row.body,title:'储水植物'}});
+  assert.equal(store.detail(related.id).links[0].title,'储水植物');
+});
+
+test('肉肉：自主疑问先查库，未覆盖才检索，私论和改旧须确认',async t=>{
+  let at=Date.parse('2026-11-29T03:00:00Z'),inspected=0,queries=0;
+  const {store}=fixture(t).profile('curiosity',()=>at);
+  let assessment={state:'apply'},ready=false,contradicts=false;
+  const research=createKnowledgeResearch({store,now:()=>at,inspect:async()=>{inspected++;return assessment;},
+    search:async term=>{assert.equal(term,'肉肉');queries++;return {sources:[meatSource]};},
+    model:{memory:async(input,_instruction,_schema,_signal,{stage})=>{
+      if(stage==='筛选待查概念')return {term:'肉肉',question:'这场景里的肉肉指什么？'};
+      assert(JSON.parse(input).概念);
+      return meat({fits:ready,contradicts});
+    }}});
+  const records=['请帮窗台的肉肉浇水。'];
+  assert.equal((await research.discover({records})).state,'covered');
+  assert.equal(queries,0);
+  assessment={state:'unknown'};
+  const draft=await research.discover({records});
+  assert.equal(draft.state,'pending');
+  assert.equal(inspected,2);assert.equal(queries,1);
+  assert.equal((await research.discover({records})).state,'skip');
+  assert.equal(queries,1);
+  const n={title:'肉肉',localContext:records[0],knowledgeDraft:draft.id,questions:1,talk:[{who:'你',text:'这里指我的多肉植物。'}]};
+  assert.equal((await research.answer(n)).done,false);
+  n.talk.unshift({who:'绯月',text:meat().question+' 公开资料提到：这是昵称。'});
+  assert.equal((await research.answer(n)).done,true);
+  n.questions=5;
+  assert.equal((await research.answer(n)).done,true);
+  ready=true;
+  assert.equal((await research.answer(n)).done,true);
+  assert.equal(store.named('肉肉','positive').length,0);
+  const pending=store.detail(draft.id,true);
+  const card=store.saveGroup({...pending,confirm:true});
+  assert.equal(card.body.title,'多肉植物');
+  assert.match(card.body.source,/私论/);
+  contradicts=true;
+  const correction=await research.run({term:'肉肉',id:card.id,force:true,manual:true});
+  assert.equal(correction.state,'pending');
+  assert.equal(correction.clueOnly,true);
+  assert.equal(store.card(card.id).revision,card.revision);
+  assert.equal(store.detail(correction.id,true).current.id,card.id);
+  at+=86400000;
+  assert.equal((await research.discover({records})).state,'skip');
+});
+
+test('肉肉在本机完成消歧后只调用一次 AI，同时取概述和可核对的补充',async t=>{
+  const {store}=fixture(t).profile('precise');
+  const events=[];
+  const context='隔离见证_771b：窗台那盆叶片肥厚的肉肉。';
+  const quote='春秋生长季宜在盆土干透后再浇水。';
+  const precise={...meatSource,snippet:meatSource.snippet+quote};
+  const generic={title:'肉肉的不同说法',snippet:'肉肉也用于昵称。',url:'https://example.org/nickname'};
+  async function request(payload,options){
+    const input=JSON.parse(payload.messages[1].content);
+    assert.equal(JSON.stringify(input).includes('隔离见证_771b'),false);
+    assert.equal(JSON.stringify(input).includes('窗台'),false);
+    assert.equal(options.allowAgyFallback,false);
+    events.push('AI '+input.公开查询词);
+    assert.deepEqual(input.公开摘录.map(row=>row.标题),[precise.title]);
+    assert.match(payload.messages[0].content,/约200字/);
+    return {content:JSON.stringify({summary:'根据公开摘录整理的介绍。',references:[1],items:[{label:'养护',quote,reference:1},
+      {label:'错误来源',quote,reference:9},{label:'编造',quote:'这句不在任何摘录里面。',reference:1}]})};
+  }
+  const research=createKnowledgeResearch({store,analyzePublic:(...args)=>analyzeKnowledgeSources(...args,request),
+    search:async term=>{
+      events.push('搜索 '+term);
+      return {sources:term==='肉肉'?[generic]:[precise,generic]};
+    },
+    model:{async memory(payload){
+      const input=JSON.parse(payload);
+      assert.equal(input.本机场景,context);
+      if(input.公开资料[0].title===generic.title){
+        events.push('首次核对');
+        return {...meat({fits:false}),focus:'园艺'};
+      }
+      events.push('精准核对');
+      return meat();
+    }}});
+  const result=await research.run({term:'肉肉',context,manual:true});
+  assert.equal(result.state,'saved');
+  assert.deepEqual(events,['搜索 肉肉','首次核对','搜索 肉肉 园艺','精准核对','AI 肉肉 园艺']);
+  const saved=store.detail(result.id).body;
+  assert.equal(saved.definition,meat().definition);
+  assert.equal(saved.supplement,['公开概述','根据公开摘录整理的介绍。',precise.url,'','养护',quote,precise.url].join('\n'));
+  const [record]=store.researchActivities();
+  assert.equal(record.state,'saved');
+  assert.equal(record.cardId,result.id);
+  assert.deepEqual(record.queries.map(attempt=>[attempt.query,attempt.count]),[['肉肉',1],['肉肉 园艺',2]]);
+  assert.equal(record.reference.url,precise.url);
+  assert.deepEqual(record.assessment,{explains:true,fits:true});
+  assert.equal(JSON.stringify(record).includes('隔离见证_771b'),false);
+});
+
+test('查证记录显示进行中、待确认及收录，并兼容只记录主题的旧回执',async t=>{
+  const {store}=fixture(t).profile('activity');
+  let started,complete,startedModel,completeModel;
+  const searching=new Promise(resolve=>{started=resolve;});
+  const gate=new Promise(resolve=>{complete=resolve;});
+  const checking=new Promise(resolve=>{startedModel=resolve;});
+  const modelGate=new Promise(resolve=>{completeModel=resolve;});
+  const stages=[];
+  const research=createKnowledgeResearch({store,
+    search:async()=>{started();await gate;return {sources:[meatSource]};},
+    model:{memory:async()=>{startedModel();await modelGate;return meat({fits:false});}},
+    onActivity:()=>stages.push(research.activity()?.stage??'结束')});
+  const pending=research.run({term:'肉肉',manual:true});
+  await searching;
+  assert.equal(research.activity().stage,'查询公开资料');
+  assert.equal(research.activity().queries[0].state,'running');
+  complete();
+  await checking;
+  const current=research.activity();
+  assert.equal(current.stage,'本机核对');
+  assert.equal(store.researchActivities(1,current.receipt).length,0);
+  completeModel();
+  const result=await pending;
+  assert.equal(research.activity(),null);
+  assert.equal(store.researchActivities()[0].state,'pending');
+  assert.equal(store.researchActivities()[0].draftId,result.id);
+  const draft=store.detail(result.id,true);
+  const saved=store.saveGroup({...draft,confirm:true,body:{...draft.body,definition:meat().definition,
+    cases:[{when:'园艺',do:'理解为多肉植物'}]}});
+  const [settled]=store.researchActivities();
+  assert.equal(settled.state,'settled');
+  assert.equal(settled.message,undefined);
+  assert.equal(settled.cardId,saved.id);
+  assert.equal(settled.currentDefinition,saved.body.definition);
+  assert.deepEqual(stages,['查本机知识','查询公开资料','本机核对','结束']);
+  store.note('research-activity',{term:'备份以前的草稿',state:'pending',draftId:'missing',message:'已放入待确认'});
+  const archived=store.researchActivities().find(item=>item.term==='备份以前的草稿');
+  assert.equal(archived.state,'archived');
+  assert.equal(archived.draftId,null);
+  assert.equal(archived.message,undefined);
+  store.note('research',{term:'早先查询',keys:['早先查询']},1);
+  assert.equal(store.researchActivities().at(-1).legacy,true);
+  const offline=createKnowledgeResearch({store,search:async()=>{throw Error('offline');}});
+  await offline.run({term:'另一个概念',manual:true});
+  assert.equal(store.researchActivities().find(item=>item.term==='另一个概念').state,'failed');
+  assert.equal(store.journal('research').length,2);
+});
+
+test('查证记录以已保存的词条为准，提醒故障不误报收录失败',async t=>{
+  const {store}=fixture(t).profile('known-outcome');
+  const research=createKnowledgeResearch({store,search:async()=>({sources:[meatSource]}),model:{memory:async()=>meat()},
+    notify:()=>{throw Error('提醒暂不可用');}});
+  const result=await research.run({term:'肉肉',manual:true});
+  assert.equal(result.state,'saved');
+  const [receipt]=store.journal('research');
+  store.finishResearchActivity(receipt.id,{term:'肉肉',state:'failed',message:'旧读数未更新'});
+  const [record]=store.researchActivities();
+  assert.equal(record.state,'saved');
+  assert.equal(record.cardId,result.id);
+  assert.equal(record.message,undefined);
+});
+
+test('明确给出公开领域时直接精准搜索，已有词条能解释场景时不再搜索或调用 AI',async t=>{
+  const {store}=fixture(t).profile('focused');
+  const searches=[],calls=[];
+  const research=createKnowledgeResearch({store,search:async term=>{searches.push(term);return {sources:[meatSource]};},
+    inspect:async()=>({state:'apply',rules:store.named('肉肉','positive')}),
+    model:{memory:async()=>meat()},
+    analyzePublic:async query=>{calls.push(query);return {summary:'这是根据公开资料写的概述。'.repeat(30),references:[1]};}});
+  const result=await research.run({term:'肉肉',context:'园艺',manual:true});
+  assert.equal(result.state,'saved');
+  const summary=store.card(result.id).body.supplement.split('\n')[1];
+  assert(summary.length<=240&&summary.endsWith('。'));
+  assert.equal((await research.run({term:'肉肉',context:'窗台的那盆植物',manual:true})).id,result.id);
+  assert.deepEqual(searches,['肉肉 园艺']);
+  assert.deepEqual(calls,['肉肉 园艺']);
+});
+
+test('同一别称在新场景是另一个含义时，原词条和补充保持原样',async t=>{
+  const {store}=fixture(t).profile('homonym');
+  const original=store.saveCard({kind:'positive',body:{...positive,title:'多肉植物',aliases:['肉肉']}});
+  let cloud=0;
+  const research=createKnowledgeResearch({store,inspect:async()=>({state:'unknown'}),
+    search:async()=>({sources:[meatSource]}),analyzePublic:async()=>{cloud++;},
+    model:{memory:async()=>({...meat(),title:'宠物昵称',definition:'昵称的一种。',sameConcept:false})}});
+  assert.equal((await research.run({term:'肉肉',context:'在叫家里的宠物。',manual:true})).state,'ambiguous');
+  assert.deepEqual(store.card(original.id),original);
+  assert.equal(cloud,0);
+});
+
+test('手动指定查询也先采用匹配的负向条目，避免把已有规则的问题发给公共搜索',async t=>{
+  const {store}=fixture(t).profile('negative-first');
+  const card=store.saveCard({kind:'negative',body:{...negative,title:'收件地址'}});
+  const research=createKnowledgeResearch({store,inspect:async()=>({state:'apply',rules:[card],answer:'先在本机确认收件地址。'}),
+    search:async()=>assert.fail('已有规则可用，不应联网')});
+  assert.deepEqual(await research.run({term:'收件地址',context:'确认前怎么处理',manual:true}),
+    {state:'existing',id:card.id,text:'先在本机确认收件地址。'});
+});
+
+test('知识检索和 AI 补充共同拒绝明确指向本人的私有材料',async t=>{
+  const {store}=fixture(t).profile('private-query');
+  const research=createKnowledgeResearch({store,search:async()=>assert.fail('私有查询不能发出')});
+  assert.equal((await research.run({term:'我的日记',manual:true})).state,'invalid');
+  assert.equal((await searchKnowledgeSources('我的日记')).state,'error');
+  assert.equal(await analyzeKnowledgeSources('用户的私信',[meatSource],undefined,async()=>assert.fail('私有查询不能交给 AI')),null);
+  assert.equal(store.journal('research').length,0);
+});
+
+test('场景达到词条上限时提示整理，保留原卡和待确认草稿',async t=>{
+  const {store}=fixture(t).profile('cases-full');
+  const original=store.saveCard({kind:'positive',body:{...positive,title:'多肉植物',aliases:['肉肉'],
+    cases:Array.from({length:12},(_,i)=>({when:'场景 '+i,do:'原做法 '+i}))}});
+  const research=createKnowledgeResearch({store,model:{memory:async()=>meat()},search:async()=>({sources:[meatSource]}),
+    analyzePublic:async()=>assert.fail('无法追加时不发补充请求')});
+  const result=await research.run({term:'肉肉',manual:true,context:'新场景'});
+  assert.equal(result.state,'failed');
+  assert.match(result.text,/场景已满/);
+  assert.deepEqual(store.card(original.id),original);
+  const draft=store.draft({term:'肉肉',body:{title:'多肉植物'},cardId:original.id});
+  const reply=await research.answer({knowledgeDraft:draft.id,title:'肉肉',localContext:'新场景',questions:1,
+    talk:[{who:'你',text:'这是新场景里的多肉。'}]});
+  assert.match(reply.text,/场景已满/);
+  assert.equal(store.detail(draft.id,true).revision,draft.revision);
+});
+
+test('肉肉的私论连发两句时合并整理，首轮在途结果不提前生成草稿',async t=>{
+  let lines,replies,engine;
+  t.after(async()=>{await replies?.close();await engine?.close();lines?.close();});
+  const f=fixture(t),{store,path}=f.profile('matching-turns');
+  let started,release;
+  const firstStarted=new Promise(resolve=>{started=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  let inputs=0;
+  const research=createKnowledgeResearch({store,model:{async memory(payload){
+    const input=JSON.parse(payload);
+    if(++inputs===1){started();await gate;assert.deepEqual(input.回答,['是我家里的叫法。']);}
+    else assert.deepEqual(input.回答,['是我家里的叫法。','具体指窗台那盆多肉。']);
+    return meat();
+  }}});
+  const draft=store.draft({term:'肉肉',body:{title:'多肉植物',aliases:['肉肉']}});
+  const nags=[];
+  engine=createPersonalityNags({store:{nags:()=>nags,saveNag(){},queueQuestion:n=>{nags.push(n);return true;}},knowledge:{research}});
+  assert(engine.enqueueResearch({id:draft.id,revision:draft.revision,term:'肉肉',question:'这里指什么，哪个场景使用？'}));
+  const [n]=engine.pendingQuestions();
+  lines=createConversationThreads(path,{encryptString:text=>Buffer.from(text),decryptString:bytes=>bytes.toString()});
+  const line=lines.create({id:n.id,kind:'question',title:n.title});
+  replies=createThreadReplies({store:lines,activeQuestion:engine.threadAnswer,
+    reference:()=>assert.fail('私论回答不走对话引用登记')});
+  lines.submit(line.id,{text:'是我家里的叫法。',knowledgePrivate:true,organize:false});
+  const first=replies.run(line.id,{foreground:true});
+  await firstStarted;
+  lines.submit(line.id,{text:'具体指窗台那盆多肉。',knowledgePrivate:true,organize:false});
+  release();
+  await first;
+  assert.equal(store.detail(draft.id,true).revision,draft.revision);
+  assert.equal(engine.pendingQuestions().length,1);
+  await replies.run(line.id,{foreground:true});
+  assert.equal(inputs,2);
+  const ready=store.detail(draft.id,true);
+  assert.match(ready.body.source,/是我家里的叫法。\n具体指窗台那盆多肉。/);
+  assert.notEqual(lines.get(line.id).closed,null);
+  assert.equal(engine.pendingQuestions().length,0);
+  assert.equal(store.named('肉肉','positive').length,0);
+  assert.equal(store.saveGroup({...ready,confirm:true}).body.title,'多肉植物');
+});
+
+test('证据不足时禁止使用私有场景词再查，公开修订等用户确认后才补充',async t=>{
+  const {store}=fixture(t).profile('approved');
+  const original=store.saveCard({kind:'positive',body:{...positive,title:'多肉植物',aliases:['肉肉']}});
+  const searches=[];
+  let contradiction=false,supplements=0;
+  const quote='多肉植物在叶、茎或根中储水';
+  const research=createKnowledgeResearch({store,search:async term=>{searches.push(term);return {sources:[meatSource]};},
+    model:{memory:async(_input,_instruction,_schema,_signal,{stage})=>stage==='确认后的公开资料核对'?{reference:0}:
+      {...meat({fits:contradiction,contradicts:contradiction}),focus:'内部软装号'}},
+    analyzePublic:async()=>{
+      supplements++;
+      return {items:[{label:'辨认',quote,reference:1}]};
+    }});
+  const pending=await research.run({term:'肉肉',context:'内部软装号',manual:true});
+  assert.equal(pending.state,'pending');
+  assert.equal(supplements,0);
+  assert.deepEqual(searches,['肉肉']);
+  assert.match(store.detail(pending.id,true).body.source,/公开解释线索/);
+  const privateDraft=store.detail(pending.id,true);
+  const privateCard=store.saveGroup({...privateDraft,confirm:true,body:{...privateDraft.body,
+    definition:'家里的临时暗号',cases:[{when:'家里说起',do:'只向本人确认'}],source:'私论 · 只有自己知道的约定'}});
+  assert.equal((await research.enrichApproved(pending.id,privateCard)).body.supplement,'');
+  assert.equal(supplements,0);
+  contradiction=true;
+  const correction=await research.run({term:'肉肉',id:original.id,context:'窗台植物',force:true,manual:true});
+  assert.equal(correction.state,'pending');
+  assert.equal(supplements,0);
+  const approved=store.saveGroup({...store.detail(correction.id,true),confirm:true});
+  const updated=await research.enrichApproved(correction.id,approved);
+  assert.equal(supplements,1);
+  assert.match(updated.body.supplement,/储水/);
+});
+
+test('自主额度按东京日，网络失败不占次数，忽略项可以手动重新整理',async t=>{
+  let at=Date.parse('2026-11-29T14:59:30Z'),fail=true,pulls=0;
+  const {store}=fixture(t).profile('quota',()=>at);
+  const research=createKnowledgeResearch({store,now:()=>at,inspect:async()=>({state:'continue'}),
+    search:async()=>{pulls++;if(fail)throw Error('offline');return {sources:[]};}});
+  assert.equal((await research.run({term:'肉肉',news:true})).state,'failed');
+  assert.equal(store.journal('research').length,0);
+  fail=false;
+  assert.equal((await research.run({term:'肉肉',news:true})).state,'pending');
+  assert.equal((await research.run({term:'新闻概念一',news:true})).state,'pending');
+  assert.equal((await research.run({term:'新闻概念二',news:true})).state,'skip');
+  for(let i=0;i<8;i++)assert.equal((await research.run({term:'记录概念'+i})).state,'pending');
+  assert.equal((await research.run({term:'记录超额'})).state,'skip');
+  assert.equal(pulls,11);
+  research.exclude('肉肉');
+  at+=60000;
+  assert.equal((await research.run({term:'肉肉'})).state,'skip');
+  assert.equal((await research.run({term:'肉肉',manual:true,force:true})).state,'pending');
+  assert.equal((await research.run({term:'新闻概念二',news:true})).state,'pending');
+  assert.equal(pulls,13);
+});
+
+test('搜索机会按进入检索的东京日记一次，收录提醒按完成日归档',async t=>{
+  const before=Date.parse('2026-11-29T14:59:59Z');
+  let at=before,notices=[];
+  const {store}=fixture(t).profile('midnight',()=>at);
+  const research=createKnowledgeResearch({store,now:()=>at,notify:notice=>notices.push(notice),
+    search:async()=>{at=before+2000;return {sources:[meatSource]};},model:{memory:async()=>meat()}});
+  const saved=await research.run({term:'肉肉',manual:true});
+  assert.equal(saved.state,'saved');
+  const [receipt,...rest]=store.journal('research');
+  assert.deepEqual(rest,[]);
+  assert.equal(receipt.at,before);
+  assert.equal(receipt.completedAt,before+2000);
+  assert.deepEqual(notices.map(({day,items})=>[day,items.map(row=>row.cardId)]),[['2026-11-30',[saved.id]]]);
+  const failed=createKnowledgeResearch({store,now:()=>at,search:async()=>({sources:[meatSource]}),model:{memory:async()=>null}});
+  assert.equal((await failed.run({term:'另一个概念',manual:true})).state,'failed');
+  assert.equal(store.journal('research').length,2);
+  assert.equal((await failed.run({term:'另一个概念'})).state,'skip');
+});
+
+test('查证草稿拆分实例后仍可确认，拆出的实例继续独立计数',t=>{
+  const {store}=fixture(t).profile('split-research');
+  const draft=store.draft({term:'肉肉',body:{...positive,title:'肉肉'}});
+  store.note('research',{term:'肉肉',keys:['肉肉'],draftId:draft.id});
+  for(const source of ['原问题一','原问题二'])store.record(counter(source,'肉肉',{groupId:draft.id}));
+  const detail=store.detail(draft.id,true);
+  const result=store.split({id:draft.id,revision:detail.revision,instanceIds:[detail.instances[0].id],title:'其他昵称'});
+  assert.equal(result.original.state,'pending');
+  assert.equal(result.separated.state,'collecting');
+  const ready=store.detail(draft.id,true);
+  assert.equal(store.saveGroup({...ready,confirm:true}).body.title,'肉肉');
+});
+
+test('相同待确认场景复用原草稿，新场景查证成功后结束原草稿',async t=>{
+  const {store}=fixture(t).profile('resolve-by-context');
+  const searches=[];
+  const research=createKnowledgeResearch({store,search:async query=>{searches.push(query);return {sources:[meatSource]};},
+    model:{async memory(payload){
+      return JSON.parse(payload).本机场景==='园艺'?meat():{...meat({fits:false}),aliases:['待核对的另一个含义']};
+    }}});
+  const pending=await research.run({term:'肉肉',context:'看到一个没说明用途的称呼',manual:true});
+  const draft=store.detail(pending.id,true);
+  assert.equal(draft.body.title,'肉肉');
+  assert.deepEqual(draft.body.aliases,[]);
+  assert.equal((await research.run({term:'肉肉',context:'看到一个没说明用途的称呼',manual:true})).id,pending.id);
+  assert.equal((await research.run({term:'肉肉',manual:true})).id,pending.id);
+  assert.deepEqual(searches,['肉肉']);
+  const saved=await research.run({term:'肉肉',context:'园艺',manual:true});
+  assert.equal(saved.state,'saved');
+  assert.equal(saved.closedDraftId,pending.id);
+  assert.equal(store.detail(pending.id,true).state,'closed');
+  assert.deepEqual(searches,['肉肉','肉肉 园艺']);
+});
+
+test('恢复后找不到的查证草稿可以收尾，处理中新编辑的草稿不被旧结果关闭',async t=>{
+  const {store}=fixture(t).profile('draft-revisions');
+  const research=createKnowledgeResearch({store});
+  const missing=await research.answer({knowledgeDraft:'backup-only'});
+  assert.equal(missing.done,true);
+  assert.match(missing.text,/重新指定查询/);
+  const draft=store.draft({term:'肉肉',body:{...positive,title:'肉肉'}});
+  const edited=store.saveGroup({id:draft.id,revision:draft.revision,body:{...draft.body,definition:'用户刚保存的说明'}});
+  const other=store.saveCard({kind:'positive',body:{...positive,title:'多肉植物',aliases:[]}});
+  assert.equal(store.closeDraft(draft.id,other.id,draft.revision),false);
+  assert.equal(store.detail(draft.id,true).revision,edited.revision);
+  assert.equal(store.detail(draft.id,true).state,'pending');
+});
+
+test('肉肉私论进入原待确认队列，保留公开线索，草稿同一时间只挂一问',async t=>{
+  const rows=[],excluded=[];
+  const knowledge={research:{exclude:term=>excluded.push(term)}};
+  const store={nags:()=>rows,queueQuestion:n=>{rows.push(n);return true;},saveNag:()=>{}};
+  const engine=createPersonalityNags({store,knowledge});
+  t.after(()=>engine.close());
+  const draft={id:'draft-one',revision:1,term:'肉肉',question:'你这里说的肉肉指什么？',clue:'园艺里可以指多肉植物。'};
+  assert.equal(engine.enqueueResearch(draft),true);
+  assert.equal(engine.enqueueResearch({...draft,revision:2}),false);
+  const active=engine.pendingQuestions()[0];
+  assert.equal(active.localOnly,true);
+  assert.match(active.next,/公开资料提到：园艺里可以指多肉植物/);
+  engine.threadEnd(active.id);
+  assert.deepEqual(excluded,['肉肉']);
+  assert.equal(engine.enqueueResearch({...draft,revision:2}),true);
+  assert.notEqual(engine.pendingQuestions()[0].id,active.id);
+  const pendingId=engine.pendingQuestions()[0].id;
+  assert.deepEqual(engine.resolveResearch(draft.id),[pendingId]);
+  assert.equal(engine.pendingQuestions().length,0);
+  assert.deepEqual(excluded,['肉肉']);
 });
 
 test('恢复切换途中退出，重开沿已确认的暂存副本继续',t=>{
@@ -239,7 +674,7 @@ test('长期规则只认直接原话，例外和冲突交给本机核对，不�
   assert.equal(lines.archiveTurns('2026-11-23').length,0);
   assert.deepEqual(lines.organizationLinks(),[]);
   assert.equal(sent,0);
-  store.saveCard({kind:'negative',body:negative});
+  store.saveCard({kind:'negative',body:{...negative,title:'另一条存放规则',aliases:[]}});
   const conflict=await runtime.inspect({text:'两条规则冲突',source:'three',scope:'question'});
   assert.equal(conflict.state,'conflict');
   assert.equal(conflict.cards.length,2);

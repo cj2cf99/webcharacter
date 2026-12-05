@@ -244,7 +244,7 @@ async function openGenerate(){
   const ability=select([['business','商务表达'],['standard','日常表达']],'表达类型');
   const steps=obj('input');steps.type='number';steps.min='1';steps.max='30';steps.value='20';steps.setAttribute('aria-label','对话步数');
   const waiting=obj('div','','study-generating');waiting.hidden=true;
-  waiting.append(obj('span','','study-spinner'),obj('span','正在规划并编写对话 · AGY CLI → 半岛 → Gemini → DeepSeek'));
+  waiting.append(obj('span','','study-spinner'),obj('span','正在规划并编写对话 · AGY CLI → 半岛 → DeepSeek'));
   const submit=button('生成',async()=>{
     waiting.hidden=false;
     try{
