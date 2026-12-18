@@ -16,6 +16,8 @@ import {createServerTaskCommand} from '../../desktop/server-task-command.mjs';
 import {personalityMemory} from '../assistant/personality-memory.mjs';
 import {openTestDatabase} from './sqlite-d1.mjs';
 
+// 本测试验证纯本地队列调度，显式屏蔽外网免费档 Decisions 密钥以免开发机误发请求。
+delete process.env['decisions-api-free'];
 const signal=()=>AbortSignal.timeout(5000);
 const textSchema={type:'object',properties:{text:{type:'string'}},required:['text'],additionalProperties:false};
 const review=(schema,decision='accept',extra={})=>({decision,reason:decision==='accept'?'':'需保留原话',
@@ -656,5 +658,5 @@ test('单模型注入时本地整理、服务器文本、评价、日记和唠�
   assert.match(diary,/已同步/);
   assert.match(nag,/已重写唠叨/);
   assert(seen.some(x=>x.endsWith(':shortDiary')));
-  assert(seen.some(x=>x.startsWith('memory-refinement:review')));
+  assert(seen.some(x=>x==='memory-refinement校对'||x.startsWith('memory-refinement:review')));
 });

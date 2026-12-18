@@ -7,7 +7,7 @@ import {createBalancedLocalModel,readGpuLoad} from './balanced-local-model.mjs';
 import {createAiWorkflowModel} from './ai-workflow-model.mjs';
 import {createLocalModel,desktopModelPath,LOCAL_MODEL_FILE} from './local-model.mjs';
 import {createAgyCliModel,testAgyCliPipeline} from './agy-local-model.mjs';
-import {agyActiveCalls,extractJson,isAgyInstalled,isAgyResourceExhausted,runAgyIsolated,runAgyPrompt,standbyDir} from './agy-cli-client.mjs';
+import {agyActiveCalls,extractJson,isAgyInstalled,isAgyResourceExhausted,resolveAgyDeepModel,runAgyIsolated,runAgyPrompt,standbyDir} from './agy-cli-client.mjs';
 
 // 本机借用接口的 agy 文本通道：未安装时不提供；绯月自身在用或额度冷却时让借用方等待。
 export function agyBorrow(){
@@ -58,7 +58,7 @@ function createBandaoFallback(){
 export function createLocalAi({base,utilityProcess,modelPath,file,log,onBusy,safeStorage,useAgy=true,agyFallback}={}){
   const fallback=agyFallback===undefined?createBandaoFallback():agyFallback;
   const device=()=>utilityProcess?createBalancedLocalModel({utilityProcess,modelPath,log,localFirst:true,taskDevice:'gpu'}):null;
-  const model=base??(useAgy&&isAgyInstalled()?withOnDevice(createAgyCliModel({log,fallback}),device()):device());
+  const model=base??withOnDevice(useAgy&&isAgyInstalled()?createAgyCliModel({log,fallback}):null,device());
   if(!model)return null;
   try{return createAiWorkflowModel({model,file,log,onBusy,safeStorage});}
   catch(error){
@@ -70,6 +70,13 @@ export function createLocalAi({base,utilityProcess,modelPath,file,log,onBusy,saf
 // 直连只走本机：hint 为 direct 的对话、带 onDevice 的任务和直连预热交给 device，其余照走 cloud。
 // 没有本机模型时报错，不回落到云端。
 export function withOnDevice(cloud,device){
+  if(!cloud){
+    if(!device)return null;
+    return {...device,async memory(text,instruction,schema,signal,skill,meter){
+      if(skill?.agyOnly)throw Object.assign(Error('AGY CLI 未就绪'),{code:'AGY_NOT_AVAILABLE'});
+      return device.memory(text,instruction,schema,signal,skill,meter);
+    }};
+  }
   const unavailable=()=>Object.assign(Error('直连需要本机模型，当前未就绪'),{code:'LOCAL_AI_NOT_READY'});
   const local=()=>{if(!device)throw unavailable();return device;};
   return {...cloud,
@@ -587,6 +594,109 @@ export function agyVision({runAgy=runAgyPrompt,isAvailable=isAgyInstalled,tempDi
 
 // 桌面手动识图只启动离线模型。
 export {localVision as createVision} from './local-vision.mjs';
+
+// ───────── Gemini Decisions API（独立免费档判断通道）─────────
+const decisionsEndpoint='https://generativelanguage.googleapis.com/v1beta/decisions';
+const decisionsKeyName='decisions-api-free';
+const decisionsDefaultModel='gemini-decision-2';
+const DECISIONS_COOLDOWN_MS=60_000;
+let decisionsCooldownUntil=0,decisionsFailureStreak=0;
+
+export function resetDecisionsCooldown(){decisionsCooldownUntil=0;decisionsFailureStreak=0;}
+export const isDecisionsConfigured=()=>Boolean(process.env[decisionsKeyName]?.trim());
+
+export async function tryGeminiDecisions(payload,options={}){
+  if(!isDecisionsConfigured())return null;
+  try{return await requestGeminiDecisions(payload,options);}
+  catch(error){
+    if(options.signal?.aborted)throw error;
+    return null;
+  }
+}
+
+export async function runAgyDeepThink({prompt,schema,signal,timeoutMs=90_000}={}){
+  if(!isAgyInstalled()||isAgyResourceExhausted())return {success:false,error:'AGY_UNAVAILABLE'};
+  const model=await resolveAgyDeepModel();
+  if(!model)return {success:false,error:'AGY_DEEP_MODEL_UNAVAILABLE'};
+  return runAgyPrompt({prompt,schema,model,signal,timeoutMs});
+}
+
+export async function requestGeminiDecisions({input,questions,model=process.env.GEMINI_DECISIONS_MODEL?.trim()||decisionsDefaultModel},{signal,timeoutMs=10_000,fetcher=fetch,key=process.env[decisionsKeyName],audit=taskAudit,purpose='Decisions 判断',priority=1}={}){
+  const secret=key?.trim();
+  if(!secret)throw fail('DECISIONS_KEY_MISSING','未配置 decisions-api-free');
+  if(Date.now()<decisionsCooldownUntil)throw fail('DECISIONS_COOLDOWN','Decisions 通道冷却中');
+  const payload={model,input,questions};
+  const scrub=value=>value===undefined?value:JSON.parse(JSON.stringify(value,(_k,entry)=>
+    typeof entry==='string'&&secret?entry.replaceAll(secret,'[已隐藏 API 密钥]'):entry));
+  let finish;
+  try{finish=await audit?.({purpose,input:scrub(payload)});}
+  catch{throw fail('DECISIONS_AUDIT_FAILED');}
+  const start=performance.now();
+  const effectiveTimeoutMs=capTimeoutMs(timeoutMs,10_000);
+  const deadline=AbortSignal.timeout(effectiveTimeoutMs);
+  const active=signal?AbortSignal.any([signal,deadline]):deadline;
+  let status,output,errorCode;
+  try{
+    active.throwIfAborted();
+    let responseOk,raw,body;
+    if(fetcher===nativeFetch){
+      const res=await networkPool.dispatch({
+        endpoint:decisionsEndpoint,
+        headers:{'x-goog-api-key':secret,'content-type':'application/json'},
+        body:JSON.stringify(payload),
+        timeoutMs:effectiveTimeoutMs,
+        signal,
+        priority
+      });
+      if(!res.ok){
+        signal?.throwIfAborted();
+        throw fail(res.timedOut?'DECISIONS_TIMEOUT':'DECISIONS_UNAVAILABLE');
+      }
+      status=res.status;responseOk=res.responseOk;raw=res.raw;body=res.body;
+    }else{
+      let response;
+      try{
+        response=await fetcher(decisionsEndpoint,{
+          method:'POST',redirect:'error',signal:active,
+          headers:{'x-goog-api-key':secret,'content-type':'application/json'},
+          body:JSON.stringify(payload)
+        });
+        status=response.status;responseOk=response.ok;
+        raw=await response.text();
+      }catch{
+        signal?.throwIfAborted();
+        throw fail(deadline.aborted?'DECISIONS_TIMEOUT':'DECISIONS_UNAVAILABLE');
+      }
+      try{body=JSON.parse(raw);}catch{/* 非 JSON 错误回执按原文保留。 */}
+    }
+    if(!responseOk){
+      output=body?.error??body??raw;
+      if(status===429)decisionsCooldownUntil=Date.now()+DECISIONS_COOLDOWN_MS;
+      throw fail('DECISIONS_HTTP_'+status);
+    }
+    output=body?.answers?{answers:body.answers,usageMetadata:body.usageMetadata}:body?.error??body??raw;
+    active.throwIfAborted();
+    if(!body?.answers||typeof body.answers!=='object')throw fail('DECISIONS_RESULT_INVALID');
+    decisionsFailureStreak=0;
+    decisionsCooldownUntil=0;
+    return {answers:body.answers,usageMetadata:body.usageMetadata};
+  }catch(error){
+    errorCode=signal?.aborted?'DECISIONS_CANCELLED':deadline.aborted?'DECISIONS_TIMEOUT':
+      typeof error.code==='string'?error.code:'DECISIONS_RESULT_INVALID';
+    if(errorCode==='DECISIONS_TIMEOUT'||errorCode==='DECISIONS_UNAVAILABLE'){
+      decisionsFailureStreak+=1;
+      if(decisionsFailureStreak>=2)decisionsCooldownUntil=Date.now()+DECISIONS_COOLDOWN_MS;
+    }
+    signal?.throwIfAborted();
+    throw Object.assign(Error(errorCode),{code:errorCode,...(finish?.stepId?{stepId:finish.stepId}:{})});
+  }finally{
+    if(finish)try{
+      await finish({output:scrub(output),error:errorCode,httpStatus:status,durationMs:Math.round(performance.now()-start)});
+    }catch{
+      throw fail('DECISIONS_AUDIT_FAILED');
+    }
+  }
+}
 
 // ───────── Gemini 生图 ─────────
 // Gemini 生图：官方 generateContent 原生接口（兼容层不支持图像模型）。文字加最多若干参考图，返回一张图。

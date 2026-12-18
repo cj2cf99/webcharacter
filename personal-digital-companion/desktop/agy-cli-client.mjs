@@ -155,6 +155,8 @@ const MODEL_REFRESH_MS = 20 * 60_000;
 const MODEL_RETRY_MS = 60_000;
 const lightModel = /\b(?:hydrogen|flash|lite|lightweight|light|fast|compact|small|mini|nano)\b/iu;
 const heavyModel = /\b(?:neon|carbon|argon|orchestrator|opus|pro|ultra)\b/iu;
+const deepModel = /\b(?:neon|pro|sonnet|argon|carbon)\b/iu;
+const deepExcluded = /\b(?:ultra|orchestrator|lite|nano|mini|small)\b/iu;
 const modelOrder = new Intl.Collator('en', {numeric: true});
 const isAuthRequired = text => /\b(?:eligibility check failed|not eligible|verify your account|not signed in|not logged in|authentication required|re-authenticate|unauthenticated|invalid_grant|permission_denied)\b|run\s+\/logout|\bagy\s+login\b/iu.test(String(text ?? '').replaceAll('\0', ''));
 let modelCatalog;
@@ -173,10 +175,28 @@ export function selectAgyLightMedium(stdout, excluded) {
   return candidates[0];
 }
 
-export function resolveAgyModel(preferred, rejected) {
-  if (preferred) return Promise.resolve(preferred);
+export function selectAgyDeepThink(stdout, excluded) {
+  const candidates = [];
+  for (const line of stdout.split(/\r?\n/u)) {
+    const row = /^([a-z0-9][a-z0-9._-]+)[ \t]+([^\r\n]+)$/iu.exec(line.trim());
+    if (!row) continue;
+    const [, id, label] = row;
+    const name = `${id} ${label}`;
+    if (id === excluded || !deepModel.test(name) || deepExcluded.test(name)) continue;
+    const isHigh = /-high$/iu.test(id) || /\(high\)\s*$/iu.test(label);
+    const isMedium = /-medium$/iu.test(id) || /\(medium\)\s*$/iu.test(label);
+    if (isHigh || isMedium) candidates.push({id, isHigh});
+  }
+  candidates.sort((a, b) =>
+    Number(b.isHigh) - Number(a.isHigh) ||
+    Number(b.id.startsWith('gemini-')) - Number(a.id.startsWith('gemini-')) ||
+    modelOrder.compare(b.id, a.id));
+  return candidates[0]?.id;
+}
+
+function loadModelCatalog(rejected, force = false) {
   const path = findAgyPath();
-  if (modelCatalog?.path === path && modelCatalog.expires > Date.now() &&
+  if (!force && modelCatalog?.path === path && modelCatalog.expires > Date.now() &&
       (!rejected || modelCatalog.model !== rejected)) return modelCatalog.pending;
   const catalog = {path, expires: Infinity};
   modelCatalog = catalog;
@@ -185,6 +205,7 @@ export function resolveAgyModel(preferred, rejected) {
       mkdirSync(standbyDir, {recursive: true});
       const [file, args] = agyCommand(['models'], standbyDir);
       const {stdout, stderr} = await run(file, args, {cwd: standbyDir, windowsHide: true, timeout: 8000, encoding: 'utf8'});
+      catalog.stdout = stdout;
       catalog.model = selectAgyLightMedium(stdout, rejected);
       if (!catalog.model) {
         const combined = `${stderr ?? ''}\n${stdout ?? ''}`;
@@ -210,9 +231,21 @@ export function resolveAgyModel(preferred, rejected) {
       }
     }
     catalog.expires = Date.now() + (catalog.model ? MODEL_REFRESH_MS : MODEL_RETRY_MS);
-    return catalog.model;
+    return catalog;
   })();
   return catalog.pending;
+}
+
+export async function resolveAgyDeepModel(rejected) {
+  const catalog = await loadModelCatalog(rejected);
+  if (!catalog?.stdout) return undefined;
+  return selectAgyDeepThink(catalog.stdout, rejected) ?? selectAgyLightMedium(catalog.stdout, rejected);
+}
+
+export async function resolveAgyModel(preferred, rejected) {
+  if (preferred) return preferred;
+  const catalog = await loadModelCatalog(rejected);
+  return catalog?.model;
 }
 
 const unavailableModelError = () => modelCatalog?.error || LIGHT_MODEL_UNAVAILABLE;

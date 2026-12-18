@@ -3,7 +3,8 @@ import {randomBytes} from 'node:crypto';
 import {createServer} from 'node:net';
 import {dirname,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {normalizeImageList,normalizeVisionAnswer,rejectCutoutQuestion,VISION_SYSTEM_PROMPT} from './vision-client.mjs';
+import {normalizeImageList,normalizeVisionAnswer,parseVisionJson,rejectCutoutQuestion,VISION_SYSTEM_PROMPT} from './vision-client.mjs';
+import {valid} from './ai-schema.mjs';
 
 const executable='G:/t2t/feiyue-qwen35-08b-vision/llama-b12556/llama-server.exe';
 
@@ -17,12 +18,13 @@ async function availablePort(){
 
 export function localVision(modelPath){
   const projection=join(dirname(modelPath),'Qwen3.5-4B-mmproj-F16.gguf');
-  return async (question,images,signal)=>{
+  return async (question,images,signal,options={})=>{
     signal?.throwIfAborted();
     const rejected=rejectCutoutQuestion(question);
     if(rejected)return {reason:rejected};
     const input=normalizeImageList(images);
     if(!input.length||input.some(image=>!image.data_base64))return {reason:'未提供可识别的图片'};
+    const schema=options?.schema;
     let process;
     try{
       const port=await availablePort();
@@ -48,13 +50,18 @@ export function localVision(modelPath){
       }
       const content=input.map(image=>({type:'image_url',image_url:{url:'data:'+image.mime_type+';base64,'+image.data_base64}}));
       content.push({type:'text',text:question});
+      const system=schema?VISION_SYSTEM_PROMPT+'\n只输出符合以下 JSON Schema 的 JSON 对象，不要附加说明或代码块：\n'+JSON.stringify(schema):VISION_SYSTEM_PROMPT;
       const response=await fetch(url+'/v1/chat/completions',{...options,method:'POST',body:JSON.stringify({
-        model:'feiyue',temperature:0,max_tokens:480,messages:[
-          {role:'system',content:VISION_SYSTEM_PROMPT},{role:'user',content}
+        model:'feiyue',temperature:0,max_tokens:schema?800:480,messages:[
+          {role:'system',content:system},{role:'user',content}
         ]
       })});
       const choice=(await response.json()).choices?.[0];
       if(!response.ok||choice?.finish_reason!=='stop')return {reason:'本机视觉模型未返回完整答案'};
+      if(schema){
+        const data=parseVisionJson(choice.message?.content);
+        return data!==undefined&&valid(data,schema)?{data,text:choice.message?.content??''}:{reason:'本机视觉模型返回格式无效'};
+      }
       return normalizeVisionAnswer(choice.message?.content);
     }catch{
       signal?.throwIfAborted();

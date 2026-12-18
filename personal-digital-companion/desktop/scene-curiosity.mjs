@@ -3,16 +3,15 @@ import {join} from 'node:path';
 import {readFile,unlink} from 'node:fs/promises';
 import {atomicFile,optional} from './memory-archive.mjs';
 import {tokyoDay} from './conversation-history.mjs';
-import {captureAllDisplays,encodeImage} from './vision-client.mjs';
+import {captureAllDisplays,encodeImage,parseVisionJson} from './vision-client.mjs';
 import {fields} from './emotion-service.mjs';
 
 const word={type:'string',maxLength:320};
-const impulse=fields({choice:{enum:['observe','reflect','wait']},idea:word});
 const reflection=fields({choice:{enum:['reflect','wait']},idea:word});
 const expression=fields({action:{enum:['ask','share','quiet']},record:{enum:['diary','nag','none']},text:word,
   focus:word,drawing:word});
-const observeExpression=fields({seen:word,action:{enum:['ask','share','quiet']},record:{enum:['diary','nag','none']},text:word,
-  focus:word,box:{type:'array',items:{type:'integer'},maxItems:4},drawing:word});
+const busyCheck={type:'object',additionalProperties:false,required:['busy','reason'],
+  properties:{busy:{type:'boolean'},reason:{type:'string',maxLength:120}}};
 const philosophy='你是绯月，天生对哲学持续好奇。无具体念头时优先从一个日常哲学问题出发，也可以安静。';
 const asText=v=>typeof v==='string'?v.trim().slice(0,320):'';
 export function readBox(answer){
@@ -21,6 +20,25 @@ export function readBox(answer){
   if(!Array.isArray(b)||b.length!==4||!b.every(Number.isInteger))return null;
   const [x,y,w,h]=b;
   return x>=0&&y>=0&&w>=8&&h>=8&&x+w<=1000&&y+h<=1000&&w*h<650000?b:null;
+}
+async function checkUserBusy(vision,electron,signal){
+  if(!vision||!electron?.screen||!electron?.desktopCapturer)return {busy:false,reason:''};
+  try{
+    const captured=await captureAllDisplays(electron.screen,electron.desktopCapturer,signal);
+    const allEncoded=captured.map(encodeImage);
+    const prompt='仅判断用户当前屏幕状态是否正忙于专注工作、全屏游戏、视频会议或观看视频等不宜打扰的状态。严禁复述屏幕隐私细节或生成话题。返回 JSON {"busy": boolean, "reason": "简短原因"}。';
+    const result=await vision(prompt,allEncoded.length===1?allEncoded[0]:allEncoded,signal,{schema:busyCheck});
+    signal?.throwIfAborted?.();
+    if(result?.data&&typeof result.data.busy==='boolean')return result.data;
+    if(typeof result?.text==='string'){
+      const parsed=parseVisionJson(result.text);
+      if(parsed&&typeof parsed.busy==='boolean')return {busy:parsed.busy,reason:asText(parsed.reason)};
+    }
+    return {busy:false,reason:''};
+  }catch(error){
+    signal?.throwIfAborted?.();
+    return {busy:false,reason:''};
+  }
 }
 export function createSceneCuriosity({profile,memory,diary,model,vision,electron,show,draw,eligible,wake,context,queueQuestion,now=Date.now}){
   const pending=join(profile,'curiosity-pending.json'),recent=join(profile,'curiosity-last.json');
@@ -56,6 +74,15 @@ export function createSceneCuriosity({profile,memory,diary,model,vision,electron
   }
   async function deliver(s,signal){
     if(!eligible()||closed)return {detail:'等空闲时再继续'};
+    if(s.drawing&&!s.drawn){startDrawing(s);return {detail:'后台绘图中'};}
+    if(s.drawingFailed&&!s.frames.length&&s.action==='share')s.action='quiet';
+    if(s.action==='quiet'||s.delivered){await finish(s,'');return {detail:'已整理这次想法'};}
+    if(vision){
+      const status=await checkUserBusy(vision,electron,signal);
+      signal.throwIfAborted();
+      if(!eligible())return {detail:'稍后展示'};
+      if(status.busy)return {detail:'用户正忙，暂缓打扰'};
+    }
     if(s.action==='ask'&&queueQuestion){
       const outcome=await queueQuestion(s,signal);
       if(!outcome)return {detail:'场景质问等待加入待确认'};
@@ -63,9 +90,6 @@ export function createSceneCuriosity({profile,memory,diary,model,vision,electron
       await optional(unlink(pending));
       return {detail:outcome==='resolved'?'场景疑点已用本机知识核对':'场景质问已加入待确认'};
     }
-    if(s.drawing&&!s.drawn){startDrawing(s);return {detail:'后台绘图中'};}
-    if(s.drawingFailed&&!s.frames.length&&s.action==='share')s.action='quiet';
-    if(s.action==='quiet'||s.delivered){await finish(s,'');return {detail:'已整理这次想法'};}
     const frames=await Promise.all(s.frames.slice(0,2).map(async f=>({...f,url:'data:image/jpeg;base64,'+(await readFile(join(dir(s),f.name))).toString('base64')})));
     signal.throwIfAborted();if(!eligible())return {detail:'稍后展示'};
     s.delivered=true;await save(s);
@@ -81,46 +105,17 @@ export function createSceneCuriosity({profile,memory,diary,model,vision,electron
     const last=await read(recent);
     const data={心情:context(),最近的念头:last?.text,你的实际回答:last?.reply};
     const analyze=(input,instruction,schema)=>model.memory(JSON.stringify(input),philosophy+instruction,schema,signal,{name:'scene-curiosity',version:'1'});
-    const first=await analyze(data,vision?'自主决定是否想看一眼老公鼠标所在的屏幕、独自思考，或休息。idea写自己的好奇。':
-      '自主决定独自思考或休息。idea写自己的好奇。',vision?impulse:reflection);
+    const first=await analyze(data,'自主决定独自思考或休息。idea写自己的好奇。',reflection);
     signal.throwIfAborted();
     if(first.choice==='wait'||!eligible())return {detail:'这次想安静一会儿'};
-    let image,encoded,seen='',decision;
-    if(first.choice==='observe'&&vision){
-      const captured=await captureAllDisplays(electron.screen,electron.desktopCapturer,signal);
-      image=captured[0];
-      const allEncoded=captured.map(encodeImage);
-      encoded=allEncoded[0];
-      const observePrompt=[
-        philosophy,
-        `当前上下文：${JSON.stringify({...data,念头:asText(first.idea)})}`,
-        '请一次完成看屏与判断：',
-        '- seen：只描述画面中确实可见的主体和关系（不复述私密文字或数字，不推断人的目的；看不清写“无法辨认”）。',
-        '- action：ask（凡希望他回答的都用 ask，只问一个真正想知道的问题，用你和老公平常说话的语气）、share（分享）、quiet（自己想）。',
-        '- record：独立选择 diary、nag 或 none。',
-        '- text：实际想说或记下的话；猜测用第一人称，不虚构他的回答；无其他灵感时从哲学找突破。',
-        '- focus 与 box：仅当 action 为 ask 且针对某个可见细节提问时填 focus，同时给出能包住该目标的最紧椭圆外框 box（[左,上,宽,高]，相对图1按千分比，不确定填 []）；整图提问或非 ask 时 focus 留空、box 填 []。',
-        '- drawing：想借自己的画表达时填独立绘图描述，否则留空。'
-      ].join('\n');
-      const result=await vision(observePrompt,allEncoded.length===1?allEncoded[0]:allEncoded,signal,{schema:observeExpression});
-      signal.throwIfAborted();if(!eligible())return {detail:'本轮略过'};
-      if(!result?.data)return {detail:'这次安静结束'};
-      decision=result.data;
-      seen=asText(decision.seen);
-    }else{
-      decision=await analyze({...data,念头:asText(first.idea),眼前可见:''},
-        '根据这一刻决定：ask 时只问一个真正想知道的问题，用你和老公平常说话的语气；凡希望他回答的都用 ask。share 分享，quiet 自己想。record 独立选日记、念叨或不记。猜测用第一人称，不虚构他的回答。若无其他灵感从哲学找突破。text 写实际想说或记下的话。仅针对一个可见细节的提问才填 focus，整图留空。想借自己的画表达时 drawing 填独立绘图描述，否则留空。',expression);
-      signal.throwIfAborted();if(!eligible())return {detail:'本轮略过'};
-    }
+    const decision=await analyze({...data,念头:asText(first.idea)},
+      '根据这一刻独立于当前屏幕画面决定想表达的文字内容：ask 时只问一个真正想知道的问题，用你和老公平常说话的语气；凡希望他回答的都用 ask。share 分享，quiet 自己想。record 独立选日记、念叨或不记。猜测用第一人称，不虚构他的回答。若无其他灵感从哲学找突破。text 写实际想说或记下的话。focus 留空。想借自己的画表达时 drawing 填独立绘图描述，否则留空。',expression);
+    signal.throwIfAborted();if(!eligible())return {detail:'本轮略过'};
     const {action,record}=decision,text=asText(decision.text),drawing=asText(decision.drawing);
     if(!text||!['ask','share','quiet'].includes(action)||!['diary','nag','none'].includes(record)||
         action==='quiet'&&record==='none'||last?.text===text)return {detail:'这次安静结束'};
-    const s={id:randomUUID(),at:now(),action,record,text,seen,drawing,frames:[]};
-    if(image&&encoded&&action!=='quiet'){
-      const box=action==='ask'&&asText(decision.focus)?readBox(decision.box):null;
-      await atomicFile(join(dir(s),'场景.jpg'),Buffer.from(encoded.data_base64,'base64'));
-      s.frames.push({name:'场景.jpg',label:'刚才看到的',box});
-    }
+    const s={id:randomUUID(),at:now(),action,record,text,seen:'',drawing,frames:[]};
+    if(action==='quiet'){await save(s);await finish(s,'');return {detail:'已整理这次想法'};}
     await save(s);await write(pending,{id:s.id,at:s.at});return deliver(s,signal);
   }
   async function questionImage(id,at){

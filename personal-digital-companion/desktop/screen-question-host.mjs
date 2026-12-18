@@ -2,7 +2,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createScreenQuestionClient} from './screen-question-client.mjs';
 import {requestsResource} from '../agent/assistant/resource-registration.mjs';
-import {conversationRoute, emptyDiaryRequest, mentionsReminder, publicQuery, refersToPrevious, registrationReply, singleDiaryRequest} from './conversation-routing.mjs';
+import {conversationRoute, emptyDiaryRequest, mentionsReminder, publicQuery, refineFallbackRoute, refersToPrevious, registrationReply, singleDiaryRequest} from './conversation-routing.mjs';
 import {searchPublicWeb,choosePublicImage,askDeepSeek} from './public-search.mjs';
 import {isBandaoConfigured} from './ai-gateway.mjs';
 import {createConversationHistory,tokyoDay} from './conversation-history.mjs';
@@ -427,8 +427,12 @@ export function attachScreenQuestion(electron,{win,profile,bundle,root,client,re
     const text=retry?lastRequest?.text?.trim()??'':typeof question==='string'?question.trim():'';
     const assent=/^(?:我)?(不同意|同意|放弃)(这组(?:提醒)?修改)?[。！!]?$/u.exec(text);
     const multiName=attachments?.length>1?`${attachments[0].name} 等 ${attachments.length} 张图片`:attachment?.name;
-    const route=retry?lastRequest:mode==='direct'?{kind:'direct'}:mode==='attachmentRegistration'?{kind:'attachmentRegistration',fileName:attachment?.name}:attachment?{kind:'question',fileName:multiName}:decision?{kind:'decision',decision}:memory&&withScreen&&mode==='auto'?{kind:'question'}:mode==='auto'&&assent&&(reviewedGroup||assent[2]||edits?.hasPending())?
+    let route=retry?lastRequest:mode==='direct'?{kind:'direct'}:mode==='attachmentRegistration'?{kind:'attachmentRegistration',fileName:attachment?.name}:attachment?{kind:'question',fileName:multiName}:decision?{kind:'decision',decision}:memory&&withScreen&&mode==='auto'?{kind:'question'}:mode==='auto'&&assent&&(reviewedGroup||assent[2]||edits?.hasPending())?
       {kind:'reminderConsent',action:assent[1]==='同意'?'approve':'reject',token:reviewedGroup}:conversationRoute(text,mode,withScreen);
+    if(!retry&&mode==='auto'&&!withScreen&&!attachment&&!decision&&route?.kind==='question'&&!(assent&&(reviewedGroup||assent[2]||edits?.hasPending()))){
+      route=await refineFallbackRoute(text,route,{mode,withScreen,signal:commandSignal??undefined});
+      if(disposed||!panel&&!commandThread)return cancelled();
+    }
     if(route?.kind==='memory')return {state:'error',code:'MEMORY_NOT_AVAILABLE',text:'记忆查询暂未开放。'};
     if(!['reminders','reminderConsent'].includes(route?.kind))reviewedGroup='';
     if(!route || (retry && (!state.retryable || !['question','search','registration'].includes(route.kind))))return {state:'error',text:'请重新提交问题。'};

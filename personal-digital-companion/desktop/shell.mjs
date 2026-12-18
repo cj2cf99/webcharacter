@@ -462,6 +462,7 @@ export async function startDesktop(electron,options={}){
       syncActivity();
     }});
   const serverTask=createServerTaskCommand({profile,tasks,localModel,interactionWork,dialog:messages,knowledge});
+  const desktopVision=options.vision??createVision(desktopModelPath(app,root));
   const upgradeVision=options.upgradeVision;
   const voice=createBubbleVoice({root,profile});
   const dictation=attachDictation(electron,{root,bundle,voice,model:localModel,
@@ -543,7 +544,7 @@ export async function startDesktop(electron,options={}){
       return n&&diary.questionCitation(n,true);
     },
     openNews:newsPanel.open,openStudy:study.open,xVideo,resumeAudit:resumeQuestion,onRegistration:()=>contextualAction('chat-registration'),serverTask,registration:tasks.registration,reminderRequest:tasks.weatherRequest,
-    memory,vision:options.vision??createVision(desktopModelPath(app,root)),fallbackVision:isBandaoVisionConfigured()?cloudVision():undefined,
+    memory,vision:desktopVision,fallbackVision:isBandaoVisionConfigured()?cloudVision():undefined,
     readTasks:memory?.readTasks??tasks.executor?.review.read,
     readTraffic:tasks.traffic?.readPage,readDeepSeekStep:tasks.traffic?.readDeepSeekStep,client:options.screenQuestionClient,requestRestart,localModel,interactionWork,upgradeVision,log:tasks.traffic?.write});
   const weather=attachWeather(electron,{profile,bundle,root,service:options.weather,request:tasks.weatherRequest,background:!options.benchmark,recordCheck:checks.record,checks});
@@ -565,7 +566,7 @@ export async function startDesktop(electron,options={}){
       void emotion.recover();emotion.wake();
     }catch{void tasks.traffic?.write({direction:'local',route:'绯月情绪',stage:'本机情绪库未能打开，保留原资料'});}
     scenePanel=attachScenePanel(electron,{root,bundle,finish:(scene,answer)=>curiosity.finish(scene,answer)});
-    curiosity=createSceneCuriosity({profile,memory,diary,model:backgroundModel,electron,
+    curiosity=createSceneCuriosity({profile,memory,diary,model:backgroundModel,vision:desktopVision,electron,
       show:scenePanel.show,draw:screenQuestion.drawScene,
       queueQuestion:async(scene,signal)=>{
         if(diary.nags().some(n=>n.source==='curiosity'&&n.source_id===scene.id))return true;

@@ -52,7 +52,8 @@ async function setup(t,decision,{first='observe',position='[300,200,100,120]',va
     model:{memory:async(data,prompt)=>{prompts.push({data:JSON.parse(data),prompt});return prompts.length===1?{choice:first,idea:''}:decision;}},
     electron:{screen:{getCursorScreenPoint:()=>({x:50,y:50}),getDisplayNearestPoint:()=>({id:2,size:{width:1000,height:1000}})},
       desktopCapturer:{getSources:async()=>{captures++;return [{display_id:'2',thumbnail:image}];}},nativeImage:{createFromPath:()=>image}},
-    vision:async(_q,_img,_sig,opts)=>opts?.schema?{data:{...decision,seen:readable?'画面中有一弯月亮。':'',box:valid==='是'?JSON.parse(position):[]}}
+    vision:async(_q,_img,_sig,opts)=>opts?.schema?.properties?.busy?{data:{busy:false,reason:'空闲'}}
+      :opts?.schema?{data:{...decision,seen:readable?'画面中有一弯月亮。':'',box:valid==='是'?JSON.parse(position):[]}}
       :({text:readable?'画面中有一弯月亮。':''}),
     show:async s=>{views.push(s);return true;},draw:async()=>'fixture.png',eligible:()=>true,wake:()=>wake(),context:()=>'平静'};
   const service=createSceneCuriosity(options);t.after(()=>service.close());
@@ -68,7 +69,7 @@ test('暂停主动视觉后，模型给出旧观察动作也不会截图',async 
   assert.doesNotMatch(f.prompts[0].prompt,/屏幕/);
   assert.deepEqual(f.views[0].frames,[]);
 });
-test('生产路径把场景问题交给待确认，队列暂满也保留原题和同帧',async t=>{
+test('生产路径把场景问题交给待确认，队列暂满也保留原题且不存截图',async t=>{
   const f=await setup(t,ask);
   const offered=[];
   const service=createSceneCuriosity({...f.options,queueQuestion:s=>{offered.push(s);return offered.length===2;}});
@@ -77,34 +78,32 @@ test('生产路径把场景问题交给待确认，队列暂满也保留原题�
   assert.match((await service.run(signal)).detail,/已加入待确认/);
   assert.equal(offered[0].id,offered[1].id);
   assert.equal(offered[0].text,ask.text);
-  assert.match(await service.questionImage(offered[0].id,offered[0].at),/^data:image\/jpeg;base64,/);
+  assert.equal(await service.questionImage(offered[0].id,offered[0].at),undefined);
   assert.equal(f.views.length,0);
   assert.equal(f.notes.length,0);
-  assert.equal(f.captures(),1);
+  assert.equal(f.captures(),2);
 });
-test('定向提问保留同帧 JPEG，记录实际回答；全图和不确定的定位都无标注',async t=>{
-  for(const [focus,valid,mark] of [['月牙','是',true],['','是',false],['月牙','否',false]]){
-    const f=await setup(t,{...ask,focus},{valid});await f.service.run(signal);
-    assert.equal(f.captures(),1);const [view]=f.views;
-    assert.equal(Boolean(view.frames[0].box),mark);assert.match(view.frames[0].url,/^data:image\/jpeg;base64,/);
-    await f.service.finish(view,'我自己画的。');
-    assert.equal(f.notes.at(-1).reply,'我自己画的。');assert.equal(f.notes.at(-1).record,'nag');
-    await assert.rejects(access(join(f.profile,'curiosity-pending.json')));
-  }
+test('文字提问前窥屏仅判忙闲，不保存截图、不画红圈，记录实际回答',async t=>{
+  const f=await setup(t,{...ask,focus:'月牙'},{valid:'是'});await f.service.run(signal);
+  assert.equal(f.captures(),1);const [view]=f.views;
+  assert.deepEqual(view.frames,[]);
+  await f.service.finish(view,'我自己画的。');
+  assert.equal(f.notes.at(-1).reply,'我自己画的。');assert.equal(f.notes.at(-1).record,'nag');
+  await assert.rejects(access(join(f.profile,'curiosity-pending.json')));
 });
-test('可以保持沉默、只写日记，或从哲学出发。跳过的画面不落盘',async t=>{
+test('可以保持沉默、只写日记，或从哲学出发。静默内容不触发窥屏',async t=>{
   const f=await setup(t,{...ask,action:'quiet',record:'none'});await f.service.run(signal);
   assert.deepEqual(await readdir(f.profile),[]);assert.equal(f.views.length,0);
   const diary=await setup(t,{...ask,action:'quiet',record:'diary',text:'何时才算同一幅画？'},{first:'reflect'});
   await diary.service.run(signal);assert.equal(diary.captures(),0);assert.equal(diary.views.length,0);
   assert.equal(diary.notes[0].record,'diary');assert.ok(diary.prompts.every(p=>p.prompt.includes('哲学')));
 });
-test('后台画完后等空闲才分享；截图和绘画一共两张，分享没有圈',async t=>{
+test('后台画完后等空闲且忙闲确认通过才分享；仅保留画作无截图',async t=>{
   const f=await setup(t,{...ask,action:'share',drawing:'以月为信纸的画'});const ready=f.onReady();
   await f.service.run(signal);assert.equal(f.views.length,0);await ready;
   const resumed=createSceneCuriosity({...f.options,eligible:()=>false});await resumed.run(signal);resumed.close();
   await f.service.run(signal);const [view]=f.views;
-  assert.deepEqual(view.frames.map(x=>x.label),['刚才看到的','绯月画的']);assert.ok(view.frames.every(x=>!x.box));
+  assert.deepEqual(view.frames.map(x=>x.label),['绯月画的']);assert.ok(view.frames.every(x=>!x.box));
   await f.service.finish(view,'');assert.equal(f.notes.at(-1).reply,undefined);
 });
 test('自动看屏开关默认关，退出重启沿用用户选择',async t=>{

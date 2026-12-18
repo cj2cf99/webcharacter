@@ -1,5 +1,6 @@
 import {requestsResource} from '../agent/assistant/resource-registration.mjs';
 import {isReminderCommand} from './reminder-command.mjs';
+import {tryGeminiDecisions} from './ai-gateway.mjs';
 const recordCommand = /^(?:(?:请|绯月|帮我|给我|麻烦你|麻烦)[，,\s]*)*(?:(?:新增|添加|创建)(?:一[条篇个份])?(?:提醒|日记|随手记)|写(?:一[条篇个份])?(?:提醒|随手记)|(?:记下|记一下|记录一下|登记一下|提醒我|记一笔|记一条)|(?:登记|记录|随手记|日记)[：:\s])/;
 const recordSuffix = /[，,。\s](?:帮我|请)?(?:记一下|记录一下|登记一下|记下来|登记|记录)[吧。！!]?$/;
 const searchCommand = /^(?:(?:绯月|请你?|可以|麻烦你?|能不能|能否|帮我|给我|替我)[，,\s]*)*(?:到网上|在网上|上网|联网|网上|网络|用搜索引擎)(?:帮我)?(?:搜索|搜寻|搜|查找|查询|查|寻找|找|看看|看)(?:一(?:下|查|搜|找)|找|查|搜)?[下：:，,\s]*/;
@@ -110,6 +111,33 @@ export function conversationRoute(text, mode = 'auto', withScreen = false) {
   if ((newReminder.test(text)||/(?:作为|设为)(?:事项)?提醒[哦吧。！!]*$/u.test(text))&&!/(?:是否|有没有|已经|刚才有没|之前有没).{0,5}(?:登记|添加|设置|创建)|(?:登记|设置|创建|添加).{0,6}(?:了[吗没]|过吗)/u.test(text))return {kind:'registration'};
   if(isReminderCommand(text))return {kind:'reminders'};
   return {kind:'question'};
+}
+
+// 正则未抓到明确指令且兜底落为 question 时，用 Decisions 做高置信度意图确认保底。
+export async function refineFallbackRoute(text,baseRoute,{mode='auto',withScreen=false,signal}={}){
+  if(!baseRoute||baseRoute.kind!=='question'||mode!=='auto'||withScreen)return baseRoute;
+  const trimmed=String(text??'').trim();
+  if(trimmed.length<4)return baseRoute;
+  if(diaryOpening.test(trimmed)&&diaryWithdrawal.test(commandWords(trimmed).replace(diaryOpening,'')))return baseRoute;
+  if(/(?:是什么意思|怎么(?:用|操作|打开|进入)|如何使用)[？?。]?$/u.test(trimmed))return baseRoute;
+  if(suppliedSummaryText(trimmed))return baseRoute;
+  if(mentionsReminder(trimmed)&&(reminderOptOut.test(trimmed)||reminderHelp.test(trimmed)))return baseRoute;
+  if(/(?:别|不用|不要|不必|无需|不想|不需要|先不|不准)(?:再|帮我|替我|给我|把[^，,。！？]{0,40})*(?:登记|记录|记下|记住|记一下|提醒)/u.test(commandWords(trimmed)))return baseRoute;
+  const res=await tryGeminiDecisions({
+    input:trimmed,
+    questions:{intent:{type:'choice',instructions:'判断用户这句话的核心意图，仅在非常确定需要执行操作时才选非 question 类别。',criteria:{
+      question:'普通问答、闲聊、讨论或情绪表达，不需要登记、查提醒或联网查询',
+      registration:'用户想登记、记录某件事（含饮食、运动、日记、随手记）或新建提醒/待办，但措辞较口语',
+      reminders:'用户想查看、列出或确认已有的提醒或待办',
+      search:'用户明确需要联网查询实时或外部公开信息'
+    }}}
+  },{signal,purpose:'对话意图保底'});
+  const ans=res?.answers?.intent;
+  if(!ans||ans.choice==='question'||!(ans.confidence>=0.80))return baseRoute;
+  if(ans.choice==='registration')return {kind:'registration'};
+  if(ans.choice==='reminders')return {kind:'reminders'};
+  if(ans.choice==='search')return {kind:'search',query:trimmed.slice(0,160),summarize:true};
+  return baseRoute;
 }
 
 export function publicQuery(text) {
