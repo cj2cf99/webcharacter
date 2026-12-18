@@ -4481,3 +4481,44 @@ WSL2 的交互式 AGY 偏好已设为 Hydrogen Medium。绯月恢复后在正式
 签收时间为 2026-12-05 18:47:36 JST，已通过同一批次 GET 复核签收。主站两文件提交已同步到 `origin/main`，回读到 `367eee4cbbf356552bf86e0de35fbc9393633a80`。文件内容与实际执行提交完全一致。独立工作树中主站测试 844 项通过，Wrangler dry-run 通过并核对 566 个地理文件。
 
 [签收回执](/G:/selftool/WebCharacter/personal-digital-companion/output/agy-no-gemini-20261205/garden-ack-receipt.json) [Git 同步回执](/G:/selftool/WebCharacter/personal-digital-companion/output/agy-no-gemini-20261205/garden-git-remote.json) [Git 同步检查](/G:/selftool/WebCharacter/personal-digital-companion/output/agy-no-gemini-20261205/garden-git-checks.json)
+
+---
+
+## 2026-12-19 JST · 绯月 X 文章抓取适配新版 X 前端结构
+
+### 需求、目标及基线
+
+用户反馈两条 X 文章在页面可见但下载失败（均报「未加载到帖子内容（可能已删除、受保护或需要登录）」），要求排查原因并「修正适应新结构」，随后明确要求「部署并重启绯月」。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+- 源码基线：`G:\selftool\WebCharacter\personal-digital-companion`（Git HEAD `a8b9dc9fb52e12c0e2413519db9dcf3c2061ce71` 之上仅本次 `desktop/x-article.mjs` 与 `agent/tests/x-article.test.mjs` 改动，其余未提交文件不带入正式目录）。
+- 正式安装基线：主进程 PID `13176`（启动时间 `2026-12-18T14:31:20.851Z`，资料目录 `output/desktop-profile`，`GET http://127.0.0.1:8765/infoguide` 返回 `version 9`）。安装前核对同链路模块 `desktop/x-video.mjs`（`DDABFA689B395C8E`）与 `desktop/x-video-host.mjs`（`85559A93682E8D09`）在正式目录与源码仓库完全一致。
+
+| 安装文件 | 原 SHA-256 | 候选 SHA-256 | 前后行为变化 |
+| --- | --- | --- | --- |
+| `desktop/x-article.mjs` | `0FFE459F0623038931EDB35BE701D0941A93A4CB0FD8C447F11B50BD67AF24C5` | `F9FF6C35C0D3CC57AD88651872D2288A3876595754581C0BCF683E805AEED8FD` | 仅识别 `data-testid` 导致新版 `xds-*` 页面等待超时并报错 → 保留旧版 `data-testid` 与 X Long-form Article 支持，新增新版顶层 `<article>`、`[data-anchor-to-hovered-child]`、`div[dir="auto"][lang]`、`[data-slot="embedded-tweet-frame"]`、`[data-slot="xds-context-menu-trigger"]`（过滤视频封面）、Snowflake 时间戳、截断链接 `title` 还原及 `hostOnly` Cookie 兼容。 |
+
+### 数据库/配置兼容性与恢复方案
+
+- 无业务数据库、SQLite、配置文件、`desktop-bundle` 构建副本或启动项变更；仅写花园元数据（如有），跳过业务库备份。
+- 安装前在途/排队 X 下载任务核对为 `0`（3 条已失败文章任务留在原 `state.json`，重启后可手动重试）；待签收花园批次为 `0`。
+- 备份路径：`G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion\output\install-backup-x-article-20261219\x-article.mjs`。若重启或验收异常，将备份文件还原回 `desktop/x-article.mjs` 并按同一受控重启流程恢复。
+
+### 部署前实测与未完成验证
+
+- 语法校验：`node --check desktop/x-article.mjs` 通过。
+- 单元测试：`node --test --test-timeout=25000 agent/tests/x-article.test.mjs agent/tests/x-video.test.mjs` **44/44 通过**（含新增 `hostOnly` Cookie 注入与新版脚本断言）。
+- 实机 Electron 回归：本地 XDS 夹具（嵌套引用 `<article>`、视频封面过滤、含 `$1` 截断链接还原、`<li>` 折叠回复分隔）、无关 `<article>` 拦截、旧版 `data-testid` 兼容全部通过；三条失败 X 帖子（`@Ppayy23`、`@dycwjb5992363`、`@dextune`）在线抓取均成功返回完整正文、媒体与回复。
+- 未完成验证：X 平台纯 Long-form Article（`.../article/...`）页面新版结构暂未在线遇到，保留既有选择器；正式版重启后由用户从「X视频管理」对原失败任务执行重试验收。
+
+### 部署步骤与发布后验证
+
+1. 备份正式目录 `desktop/x-article.mjs` 至 `output\install-backup-x-article-20261219\`，原子替换候选 `desktop/x-article.mjs` 并校验 SHA-256。
+2. 正常关闭旧进程 PID `13176`，等待 5 秒确认旧进程、单实例锁与 `8765` 端口释放。
+3. 清除 `ELECTRON_RUN_AS_NODE`，使用既有 Electron 独立非沙盒启动正式目录，核对 `/infoguide` 新 PID、资料目录及已安装文件 SHA-256。
+
+### 正式安装与重启回执
+
+- 2026-12-19 00:15:52 JST 完成备份（`G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion\output\install-backup-x-article-20261219\x-article.mjs`，SHA-256 `0FFE459F0623038931EDB35BE701D0941A93A4CB0FD8C447F11B50BD67AF24C5`）并原子替换 `desktop/x-article.mjs`。
+- 向旧进程 PID `13176` 发送正常关闭信号后退出，等待 5 秒并核实 `8765` 端口已释放。
+- 重启后新实例 PID `5356`（启动时间 `2026-12-18T15:16:37.944Z` / `2026-12-19 00:16:37 JST`）在线，独立回读 `GET http://127.0.0.1:8765/infoguide` 返回 `version: 9`、`profile` 指向 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion\output\desktop-profile`，实装 `desktop/x-article.mjs` SHA-256 核对为 `F9FF6C35C0D3CC57AD88651872D2288A3876595754581C0BCF683E805AEED8FD`，与源码一致。
+- Git 提交/推送与花园登记待用户验收或确认后执行。

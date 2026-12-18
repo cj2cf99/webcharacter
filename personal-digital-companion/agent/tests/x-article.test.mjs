@@ -403,3 +403,38 @@ test('复审防回归：重抓旧版进 archive 保留、损坏索引保护、�
   assert.ok(existsSync(victim),'G6 丢弃恶意 thumb 不删除外部文件');
   c7.close();rmSync(w7.base,{recursive:true,force:true});
 });
+
+test('Cookie hostOnly 标记注入与新版 XDS DOM 抓取脚本检查',async()=>{
+  const setCalls=[];
+  const ses={cookies:{set:async c=>{setCalls.push(c);}},clearStorageData:async()=>{}};
+  let ranReady='',ranExtract='';
+  class FakeWin{
+    constructor(){
+      this.destroyed=false;
+      this.webContents={
+        setWindowOpenHandler(){},
+        executeJavaScript:async s=>{
+          if(s.startsWith('Boolean(')){ranReady=s;return true;}
+          ranExtract=s;
+          return {type:'tweet',title:'新结构',author:'@x',url:'https://x.com/x/status/2133561591216157011',publishedAt:'2026-12-17T13:54:57.660Z',text:'正文',links:{},media:[],quote:null,replies:[]};
+        }
+      };
+    }
+    loadURL(){return Promise.resolve();}
+    isDestroyed(){return this.destroyed;}
+    destroy(){this.destroyed=true;}
+  }
+  const fn=createElectronArticleFetcher({BrowserWindow:FakeWin,session:{fromPartition:()=>ses}});
+  const cookiesText=[
+    '#HttpOnly_.x.com\tTRUE\t/\tTRUE\t1800000000\tauth_token\tval1',
+    'x.com\tFALSE\t/\tTRUE\t1800000000\t__Host-GAPS\tval2',
+  ].join('\n');
+  const out=await fn({url:'https://x.com/x/status/2133561591216157011',cookiesText});
+  assert.equal(out.author,'@x');
+  assert.equal(setCalls.length,2);
+  assert.equal(setCalls[0].domain,'.x.com');
+  assert.equal('domain' in setCalls[1],false,'hostOnly=FALSE 时不传 domain 以兼容 __Host- 前缀');
+  assert.match(ranReady,/embedded-tweet-frame/);
+  assert.match(ranExtract,/xds-context-menu-trigger/);
+  assert.match(ranExtract,/snowflakeIso/);
+});

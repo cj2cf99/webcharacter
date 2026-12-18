@@ -232,7 +232,15 @@ export function buildExtractionScript(repliesLimit){
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const urlNow = location.href;
     const bodyText = (document.body?.innerText || '').trim();
-    const listTweets = () => [...document.querySelectorAll('article[data-testid="tweet"]')];
+    const TEXT_SEL = '[data-testid="tweetText"], [id$="-text"], div[dir="auto"][lang], div[lang]';
+    const RESERVED_PATHS = /^\\/(?:i|home|explore|notifications|messages|settings|compose|search|hashtag)$/i;
+    const isPostArticle = el => !el.parentElement?.closest('article')
+      && !el.closest('[data-slot="embedded-tweet-frame"]')
+      && Boolean(el.querySelector('a[href*="/status/"], time[datetime], div[lang], [id$="-text"]'));
+    const listTweets = () => {
+      const legacy = [...document.querySelectorAll('article[data-testid="tweet"]')];
+      return legacy.length ? legacy : [...document.querySelectorAll('article')].filter(isPostArticle);
+    };
     const articleFrame = document.querySelector('[data-testid="twitterArticleReadView"]');
     const articleView = (articleFrame || document).querySelector('[data-testid="article-content"]') || articleFrame;
     const hasContent = Boolean(articleView || listTweets().length);
@@ -248,18 +256,27 @@ export function buildExtractionScript(repliesLimit){
     }
 
     function findQuote(el) {
-      const qt = el.querySelector('[data-testid="quoteTweet"]');
+      const qt = el.querySelector('[data-testid="quoteTweet"], [data-slot="embedded-tweet-frame"]');
       if (qt) return qt;
       return [...el.querySelectorAll('[role="link"][tabindex="0"]')].find(node =>
-        Boolean(node.querySelector('[data-testid="tweetText"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"], video, time[datetime]'))
+        Boolean(node.querySelector('[data-testid="tweetText"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"], video, time[datetime], div[lang], [data-slot="xds-context-menu-trigger"]'))
       ) || null;
     }
     function ownTimeEl(el, quoteEl) {
       return [...el.querySelectorAll('time[datetime]')].find(t => !quoteEl || !quoteEl.contains(t)) || null;
     }
+    function ownTimeLink(el, quoteEl) {
+      const timeLink = ownTimeEl(el, quoteEl)?.closest('a');
+      if (timeLink) return timeLink;
+      const inTweet = a => (!quoteEl || !quoteEl.contains(a)) && /\\/status\\/\\d+(?:\\/|\\?|$)/.test(a.getAttribute('href') || '');
+      const marked = [...el.querySelectorAll('a[id$="-time"][href*="/status/"], a[data-base-ui-tooltip-trigger][href*="/status/"]')].find(inTweet);
+      if (marked) return marked;
+      const candidates = [...el.querySelectorAll('a[href*="/status/"]')].filter(a => inTweet(a) && !a.closest(TEXT_SEL));
+      return candidates.find(a => /\\/status\\/\\d+(?:\\?|$)/.test(a.getAttribute('href') || '')) || candidates[0] || null;
+    }
     function tweetStatusId(el) {
       const quoteEl = findQuote(el);
-      const timeHref = ownTimeEl(el, quoteEl)?.closest('a')?.getAttribute('href') || '';
+      const timeHref = ownTimeLink(el, quoteEl)?.getAttribute('href') || '';
       const m1 = /\\/status\\/(\\d+)(?:\\/|\\?|$)/.exec(timeHref);
       if (m1) return m1[1];
       for (const a of el.querySelectorAll('a[href*="/status/"]')) {
@@ -268,6 +285,13 @@ export function buildExtractionScript(repliesLimit){
         if (m) return m[1];
       }
       return '';
+    }
+    function snowflakeIso(id) {
+      if (!/^\\d{15,25}$/.test(id || '')) return '';
+      try {
+        const ms = Number((BigInt(id) >> 22n) + 1288834974657n);
+        return Number.isFinite(ms) && ms > 1288834974657 ? new Date(ms).toISOString() : '';
+      } catch { return ''; }
     }
 
     const statusMatch = /status\\/(\\d+)/.exec(urlNow);
@@ -281,12 +305,13 @@ export function buildExtractionScript(repliesLimit){
     }
 
     const spamRe = /Show probable spam|显示可能包含冒犯|Additional replies|不適切な可能性のある返信|スパムの可能性|さらに返信を表示/i;
-    const isAd = el => Boolean(el.querySelector('[data-testid="placementTracking"]')) || /^(?:Ad|广告|プロモーション|広告)$/m.test((el.innerText || '').slice(0, 120));
+    const isAd = el => Boolean(el.querySelector('[data-testid="placementTracking"]')) || /^(?:Ad|广告|プロモーション|広告|Promoted)$/m.test((el.innerText || '').slice(0, 120));
     const isNavHref = href => Boolean(href && !href.startsWith('#') && !/^javascript:/i.test(href));
-    const expandMore = async el => {
+    const expandMore = async (el, quoteEl) => {
+      const isOwn = n => !quoteEl || !quoteEl.contains(n);
       const more = el.querySelector('a[data-testid="tweet-text-show-more-link"]')
-        || [...el.querySelectorAll('button, [role="button"], a[href]')].find(b => /Show more|显示更多|さらに表示/i.test(b.textContent || ''));
-      if (!more) return false;
+        || [...el.querySelectorAll('button, [role="button"], a[href]')].find(b => isOwn(b) && /^(?:Show more|显示更多|さらに表示)[….]*$/i.test((b.textContent || '').trim()));
+      if (!more || !isOwn(more)) return false;
       if (more.tagName === 'A' && isNavHref(more.getAttribute('href') || '')) return 'truncated';
       try { more.click(); await sleep(180); } catch {}
       return true;
@@ -304,26 +329,32 @@ export function buildExtractionScript(repliesLimit){
     function imageMedia(img) {
       const srcset = (img.getAttribute('srcset') || '').split(',')[0].trim().split(/\\s+/)[0];
       for (const source of [img.getAttribute('data-src'), img.getAttribute('data-original'), img.currentSrc, img.src, srcset]) {
-        if (!/^https?:\\/\\//i.test(source || '') || /profile_images|emoji/.test(source)) continue;
+        if (!/^https?:\\/\\//i.test(source || '') || /profile_images|emoji|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb|card_img/i.test(source)) continue;
         return { type: 'image', url: source, alt: img.alt || '' };
       }
       return null;
     }
     function extractMedia(root, statusHref, exclude) {
-      const media = [];
-      for (const img of root?.querySelectorAll('[data-testid="tweetPhoto"] img, [data-testid="article-cover-image"] img, [data-testid="twitterArticleReadView"] img') || []) {
+      const media = [], seen = new Set();
+      for (const img of root?.querySelectorAll('[data-testid="tweetPhoto"] img, [data-testid="article-cover-image"] img, [data-testid="twitterArticleReadView"] img, [data-slot="xds-context-menu-trigger"] img, img[src*="pbs.twimg.com/media/"]') || []) {
         if (exclude && exclude.contains(img)) continue;
+        if (img.closest('video, [data-testid="videoPlayer"], [data-press-control], [aria-label="视频"], [aria-label="Video"]')) continue;
         const item = imageMedia(img);
-        if (item) media.push(item);
+        if (item && !seen.has(item.url)) { seen.add(item.url); media.push(item); }
       }
       const hasVideo = [...(root?.querySelectorAll('[data-testid="videoPlayer"], video') || [])].some(v => !exclude || !exclude.contains(v));
       if (hasVideo && statusHref) media.push({ type: 'video', url: statusHref });
       return media;
     }
-    function extractAuthor(el) {
-      const userLinks = [...el.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')];
-      const handleLink = userLinks.find(a => /^\\/[A-Za-z0-9_]+$/.test(a.getAttribute('href') || ''));
-      return handleLink ? '@' + handleLink.getAttribute('href').slice(1) : '';
+    function extractAuthor(el, quoteEl) {
+      const isOwn = n => !quoteEl || !quoteEl.contains(n);
+      const userLinks = [...el.querySelectorAll('[data-testid="User-Name"] a[href^="/"], [data-anchor-to-hovered-child] a[href^="/"]')].filter(isOwn);
+      const handleLink = userLinks.find(a => /^\\/[A-Za-z0-9_]{1,30}$/.test(a.getAttribute('href') || '') && !RESERVED_PATHS.test(a.getAttribute('href') || ''));
+      if (handleLink) return '@' + handleLink.getAttribute('href').slice(1);
+      const fallback = [...el.querySelectorAll('a[href^="/"]')].find(a =>
+        isOwn(a) && !a.closest(TEXT_SEL) && /^\\/[A-Za-z0-9_]{1,30}$/.test(a.getAttribute('href') || '') && !RESERVED_PATHS.test(a.getAttribute('href') || '')
+      );
+      return fallback ? '@' + fallback.getAttribute('href').slice(1) : '';
     }
     function extractArticleBody(root, title, postHref, media) {
       const tags = new Set(${JSON.stringify([...ARTICLE_TAGS])});
@@ -336,7 +367,7 @@ export function buildExtractionScript(repliesLimit){
       function walk(node) {
         if (node.nodeType === 3) return node.nodeValue || '';
         if (node.nodeType !== 1 || node === title || node.hidden ||
-            node.matches('script, style, iframe, svg, form, button, template, [data-testid="User-Name"], [data-testid="quoteTweet"]')) return [];
+            node.matches('script, style, iframe, svg, form, button, template, [data-testid="User-Name"], [data-testid="quoteTweet"], [data-slot="embedded-tweet-frame"]')) return [];
         const tag = node.localName;
         if (tag === 'img') return addMedia(imageMedia(node));
         if (tag === 'video' || node.matches('[data-testid="videoPlayer"]'))
@@ -354,23 +385,44 @@ export function buildExtractionScript(repliesLimit){
       return [cover && !root.contains(cover) ? addMedia(imageMedia(cover)) : [], ...[...root.childNodes].map(walk)];
     }
     function extractTweet(el) {
-      const author = extractAuthor(el);
       const quoteEl = findQuote(el);
+      const author = extractAuthor(el, quoteEl);
       const timeEl = ownTimeEl(el, quoteEl);
-      const postHref = timeEl?.closest('a')?.href || urlNow;
+      const timeLink = ownTimeLink(el, quoteEl);
+      const sid = tweetStatusId(el);
+      const postHref = timeLink?.href || urlNow;
       const cloneText = (node, exclude) => {
         if (!node) return '';
-        const textEl = [...node.querySelectorAll('[data-testid="tweetText"]')].find(n => !exclude || !exclude.contains(n));
-        return textEl ? (textEl.innerText || '').trim() : '';
+        const textEl = [...node.querySelectorAll(TEXT_SEL)].find(n => !exclude || !exclude.contains(n));
+        if (!textEl) return '';
+        let text = (textEl.innerText || '').trim();
+        for (const a of textEl.querySelectorAll('a[href]')) {
+          const shown = (a.innerText || '').trim();
+          const title = (a.getAttribute('title') || '').trim();
+          if (shown && /^https?:\\/\\/\\S+$/i.test(title) && (shown.endsWith('…') || shown.endsWith('...')) && !title.includes('…') && !title.endsWith('...')) {
+            text = text.replace(shown, () => title);
+          }
+        }
+        return text;
       };
-      const quoteText = quoteEl ? cloneText(quoteEl) : '';
-      const quoteTimeHref = quoteEl?.querySelector('time')?.closest('a')?.href || '';
+      const quoteText = quoteEl ? cloneText(quoteEl, null) : '';
+      const quoteHrefRaw = quoteEl?.querySelector('time')?.closest('a')?.href
+        || quoteEl?.getAttribute('data-href')
+        || quoteEl?.querySelector('a[href*="/status/"]')?.getAttribute('href')
+        || '';
+      const quoteTimeHref = quoteHrefRaw ? new URL(quoteHrefRaw, location.origin).href : '';
       const quoteMedia = quoteEl ? extractMedia(quoteEl, quoteTimeHref || postHref, null) : [];
+      const quoteAuthor = (() => {
+        if (!quoteEl) return '';
+        const qh = [...quoteEl.querySelectorAll('a[href^="/"]')].find(a => /^\\/[A-Za-z0-9_]{1,30}$/.test(a.getAttribute('href') || '') && !RESERVED_PATHS.test(a.getAttribute('href') || ''));
+        if (qh) return '@' + qh.getAttribute('href').slice(1);
+        const qSpan = [...quoteEl.querySelectorAll('span')].map(s => (s.textContent || '').trim()).find(t => /^@[A-Za-z0-9_]{1,30}$/.test(t));
+        if (qSpan) return qSpan;
+        const m = /\\/([A-Za-z0-9_]{1,30})\\/status\\/\\d+/.exec(quoteTimeHref);
+        return m && m[1] !== 'i' ? '@' + m[1] : '';
+      })();
       const quote = quoteEl && (quoteText || quoteMedia.length) ? {
-        author: (() => {
-          const qh = [...quoteEl.querySelectorAll('a[href^="/"]')].find(a => /^\\/[A-Za-z0-9_]+$/.test(a.getAttribute('href') || ''));
-          return qh ? '@' + qh.getAttribute('href').slice(1) : '';
-        })(),
+        author: quoteAuthor,
         text: quoteText,
         url: quoteTimeHref,
         media: quoteMedia
@@ -378,7 +430,7 @@ export function buildExtractionScript(repliesLimit){
 
       return {
         author,
-        publishedAt: timeEl?.getAttribute('datetime') || '',
+        publishedAt: timeEl?.getAttribute('datetime') || snowflakeIso(sid) || (timeLink?.innerText || '').trim(),
         url: postHref,
         text: cloneText(el, quoteEl),
         links: extractLinks(el),
@@ -388,7 +440,7 @@ export function buildExtractionScript(repliesLimit){
     }
 
     const mainEl = tweets[mainIdx] || null;
-    const mainExpanded = mainEl ? await expandMore(mainEl) : false;
+    const mainExpanded = mainEl ? await expandMore(mainEl, findQuote(mainEl)) : false;
     const mainTweet = mainEl ? extractTweet(mainEl) : { author: '', publishedAt: '', url: urlNow, text: '', links: {}, media: [], quote: null };
     if (mainExpanded === 'truncated' && mainTweet.text) mainTweet.text += '\\n\\n（正文已截断，完整内容见原帖）';
     let type = 'tweet', title = '';
@@ -400,7 +452,7 @@ export function buildExtractionScript(repliesLimit){
       if (title && h && articleView.contains(h) && articleBody.startsWith(title))
         articleBody = articleBody.slice(title.length).trim();
       if (articleBody) mainTweet.text = articleBody;
-      mainTweet.author = extractAuthor(articleFrame || articleView) || mainTweet.author;
+      mainTweet.author = extractAuthor(articleFrame || articleView, null) || mainTweet.author;
       Object.assign(mainTweet.links, extractLinks(articleView));
       mainTweet.body = extractArticleBody(articleView, h, mainTweet.url, mainTweet.media);
     }
@@ -421,7 +473,7 @@ export function buildExtractionScript(repliesLimit){
     const replies = [];
     if (LIMIT > 0 && mainEl) {
       const seenKeys = new Set();
-      let prevCell = mainEl.closest('[data-testid="cellInnerDiv"]') || null;
+      let prevCell = mainEl.closest('[data-testid="cellInnerDiv"], li') || null;
       let hitSpam = false, idleRounds = 0;
       for (let round = 0; round < 12 && replies.length < LIMIT && !hitSpam; round++) {
         let cur = listTweets();
@@ -438,7 +490,7 @@ export function buildExtractionScript(repliesLimit){
           const el = cur[i];
           const sid = tweetStatusId(el);
           if (targetId && sid === targetId) continue;
-          const cell = el.closest('[data-testid="cellInnerDiv"]');
+          const cell = el.closest('[data-testid="cellInnerDiv"], li');
           for (let p = cell?.previousElementSibling; p && p !== prevCell; p = p.previousElementSibling) {
             if (!p.querySelector('article') && spamRe.test(p.innerText || '')) { hitSpam = true; break; }
           }
@@ -448,7 +500,7 @@ export function buildExtractionScript(repliesLimit){
           const key = sid || (el.innerText || '').trim().slice(0, 80);
           if (!key || seenKeys.has(key)) continue;
           seenKeys.add(key);
-          const exp = await expandMore(el);
+          const exp = await expandMore(el, findQuote(el));
           const item = extractTweet(el);
           if (exp === 'truncated' && item.text) item.text += '\\n\\n（正文已截断，完整内容见原帖）';
           if (!item.text && !item.media.length && !item.quote) continue;
@@ -484,12 +536,13 @@ export function createElectronArticleFetcher({BrowserWindow,session}){
         if(!['x.com','twitter.com'].some(h=>host===h||host.endsWith('.'+h)))continue;
         const secure=fields[3]==='TRUE';
         const expires=Number(fields[4]);
+        const hostOnly=fields[1]==='FALSE';
         try{
           await ses.cookies.set({
             url:`https://${host}${fields[2]||'/'}`,
             name:fields[5],
             value:fields[6],
-            domain,
+            ...(!hostOnly&&{domain}),
             path:fields[2]||'/',
             secure,
             httpOnly:line.startsWith('#HttpOnly_'),
@@ -513,7 +566,7 @@ export function createElectronArticleFetcher({BrowserWindow,session}){
       for(let i=0;i<50;i++){
         if(signal?.aborted)throw Error('文章抓取已中止');
         const ready=await win.webContents.executeJavaScript(
-          `Boolean(document.querySelector('article[data-testid="tweet"], [data-testid="twitterArticleReadView"], [data-testid="article-content"]') || /\\/i\\/flow\\/login/.test(location.href))`
+          `Boolean(document.querySelector('article[data-testid="tweet"], [data-testid="twitterArticleReadView"], [data-testid="article-content"]') || [...document.querySelectorAll('article')].some(el=>!el.parentElement?.closest('article')&&!el.closest('[data-slot="embedded-tweet-frame"]')&&el.querySelector('a[href*="/status/"], time[datetime], div[lang], [id$="-text"]')) || /\\/i\\/flow\\/login/.test(location.href))`
         ).catch(()=>false);
         if(ready)break;
         await new Promise(r=>setTimeout(r,450));
