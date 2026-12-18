@@ -149,11 +149,14 @@ export const standbyDir = process.env.FEIYUE_AGY_WORKDIR
   || (existsSync(DEFAULT_WSL_DIR) ? join(DEFAULT_WSL_DIR, 'temp') : join(tmpdir(), 'feiyue-agy'));
 const MODEL_UNAVAILABLE = 'AGY_MODEL_UNAVAILABLE';
 const LIGHT_MODEL_UNAVAILABLE = 'AGY_LIGHT_MODEL_UNAVAILABLE';
+const AUTH_REQUIRED = 'AGY_AUTH_REQUIRED';
+const MODELS_QUERY_FAILED = 'AGY_MODELS_QUERY_FAILED';
 const MODEL_REFRESH_MS = 20 * 60_000;
 const MODEL_RETRY_MS = 60_000;
 const lightModel = /\b(?:hydrogen|flash|lite|lightweight|light|fast|compact|small|mini|nano)\b/iu;
 const heavyModel = /\b(?:neon|carbon|argon|orchestrator|opus|pro|ultra)\b/iu;
 const modelOrder = new Intl.Collator('en', {numeric: true});
+const isAuthRequired = text => /\b(?:eligibility check failed|not eligible|verify your account|not signed in|not logged in|authentication required|re-authenticate|unauthenticated|invalid_grant|permission_denied)\b|run\s+\/logout|\bagy\s+login\b/iu.test(String(text ?? '').replaceAll('\0', ''));
 let modelCatalog;
 
 export function selectAgyLightMedium(stdout, excluded) {
@@ -181,16 +184,38 @@ export function resolveAgyModel(preferred, rejected) {
     try {
       mkdirSync(standbyDir, {recursive: true});
       const [file, args] = agyCommand(['models'], standbyDir);
-      const {stdout} = await run(file, args, {cwd: standbyDir, windowsHide: true, timeout: 8000, encoding: 'utf8'});
+      const {stdout, stderr} = await run(file, args, {cwd: standbyDir, windowsHide: true, timeout: 8000, encoding: 'utf8'});
       catalog.model = selectAgyLightMedium(stdout, rejected);
-    } catch {
-      // 查询失败时，下次有任务且短暂间隔已过再查。
+      if (!catalog.model) {
+        const combined = `${stderr ?? ''}\n${stdout ?? ''}`;
+        if (isResourceExhaustedText(combined)) {
+          markResourceExhausted();
+          catalog.error = 'RESOURCE_EXHAUSTED';
+        } else if (isAuthRequired(combined)) {
+          catalog.error = AUTH_REQUIRED;
+        } else {
+          catalog.error = LIGHT_MODEL_UNAVAILABLE;
+        }
+      }
+    } catch (error) {
+      // 查询失败时记录分类错误码（区分账号风控/认证失效与普通查询失败），短暂间隔后再试。
+      const combined = `${error?.stderr ?? ''}\n${error?.stdout ?? ''}\n${error?.message ?? ''}`;
+      if (isResourceExhaustedText(combined)) {
+        markResourceExhausted();
+        catalog.error = 'RESOURCE_EXHAUSTED';
+      } else if (isAuthRequired(combined)) {
+        catalog.error = AUTH_REQUIRED;
+      } else {
+        catalog.error = MODELS_QUERY_FAILED;
+      }
     }
     catalog.expires = Date.now() + (catalog.model ? MODEL_REFRESH_MS : MODEL_RETRY_MS);
     return catalog.model;
   })();
   return catalog.pending;
 }
+
+const unavailableModelError = () => modelCatalog?.error || LIGHT_MODEL_UNAVAILABLE;
 
 const isModelUnavailable = text => /\b(?:invalid model|unknown model|model not found|MODEL_NOT_FOUND)\b|\bmodel\b[^\r\n]*\b(?:no longer available|not available|not supported)\b/iu.test(String(text ?? '').replaceAll('\0', ''));
 
@@ -222,6 +247,10 @@ function startSpare(model, extraArgs = []) {
         entry.invalidModel = true;
         entry.markReady(false);
       }
+      if (event.event === 'error' && isAuthRequired(event.error ?? event.message)) {
+        entry.authRequired = true;
+        entry.markReady(false);
+      }
       if (event.event === 'error' && (isResourceExhaustedText(event.error) || isResourceExhaustedText(event.message))) {
         markResourceExhausted();
       }
@@ -232,6 +261,7 @@ function startSpare(model, extraArgs = []) {
     errTail = (errTail + String(chunk)).slice(-512);
     if (isResourceExhaustedText(errTail)) markResourceExhausted();
     if (isModelUnavailable(errTail)) entry.invalidModel = true;
+    if (isAuthRequired(errTail)) entry.authRequired = true;
   });
   const die = () => { entry.dead = true; entry.markReady(false); for (const waiter of [...entry.waiters]) waiter({event: 'exit'}); };
   child.once('exit', die); child.once('error', die);
@@ -274,7 +304,7 @@ async function sendTurn(entry, prompt, {signal, timeoutMs}) {
     if (!(await entry.ready)) return null;
     const answer = new Promise(resolve => {
       const waiter = event => {
-        if (event.event === 'result' || event.event === 'exit' || (event.event === 'error' && entry.invalidModel)) {
+        if (event.event === 'result' || event.event === 'exit' || (event.event === 'error' && (entry.invalidModel || entry.authRequired))) {
           entry.waiters.splice(entry.waiters.indexOf(waiter), 1);
           resolve(event.result ?? null);
         }
@@ -285,6 +315,7 @@ async function sendTurn(entry, prompt, {signal, timeoutMs}) {
     const result = await answer;
     if (!result || result.status !== 'SUCCESS') {
       if (result && isModelUnavailable(result.error ?? result.message)) entry.invalidModel = true;
+      if (result && isAuthRequired(result.error ?? result.message)) entry.authRequired = true;
       if (result && (isResourceExhaustedText(result.error) || isResourceExhaustedText(result.response) || isResourceExhaustedText(result.message))) {
         markResourceExhausted();
       }
@@ -359,13 +390,13 @@ export async function runAgyIsolated({prompt, model: preferred, signal, timeoutM
       const result = await sendTurn(entry, prompt, {signal, timeoutMs});
       if (result) return {success: true, response: result.response ?? ''};
       if (signal?.aborted) return {success: false, error: 'ABORTED'};
-      const error = entry.invalidModel ? MODEL_UNAVAILABLE : isAgyResourceExhausted() ? 'RESOURCE_EXHAUSTED' : 'AGY_CLI_FAILED';
+      const error = entry.invalidModel ? MODEL_UNAVAILABLE : entry.authRequired ? AUTH_REQUIRED : isAgyResourceExhausted() ? 'RESOURCE_EXHAUSTED' : 'AGY_CLI_FAILED';
       return {success: false, error};
     } finally {
       if (!entry.dead) stopChild(entry.child);
     }
   });
-  return response ?? {success: false, error: LIGHT_MODEL_UNAVAILABLE};
+  return response ?? {success: false, error: unavailableModelError()};
 }
 
 // ───────── 对话会话 ─────────
@@ -401,9 +432,9 @@ export function createAgyConversation({model: preferred, idleMs = 20 * 60_000, m
         idleTimer = setTimeout(drop, idleMs); idleTimer.unref?.();
         if (standbyOn && (!spare || spare.dead || spare.model !== model)) void startAgyStandby(standbyModel);
       }
-      return {result, fresh, ...(!result && active.invalidModel ? {error: MODEL_UNAVAILABLE} : {})};
+      return {result, fresh, ...(!result && active.invalidModel ? {error: MODEL_UNAVAILABLE} : !result && active.authRequired ? {error: AUTH_REQUIRED} : {})};
     }, entry?.model);
-    return response ?? {result: null, fresh: true, error: LIGHT_MODEL_UNAVAILABLE};
+    return response ?? {result: null, fresh: true, error: unavailableModelError()};
   }
   return {
     // first：新会话第一轮前置的人设说明，之后的轮次不再重复。
@@ -442,7 +473,7 @@ export function runAgyPrompt({model: preferred, ...options} = {}) {
   if (isAgyResourceExhausted()) return Promise.resolve({success: false, error: 'RESOURCE_EXHAUSTED', skipped: true});
   return tracked(async () => {
     const response = await withAgyModel(preferred, options.signal, model => singlePrompt({...options, preferred, model}));
-    return response ?? {success: false, error: LIGHT_MODEL_UNAVAILABLE};
+    return response ?? {success: false, error: unavailableModelError()};
   });
 }
 
@@ -496,7 +527,7 @@ async function singlePrompt({
       if (isResourceExhaustedText(stderr)) markResourceExhausted();
       return {
         success: false,
-        error: isModelUnavailable(stderr) ? MODEL_UNAVAILABLE : stderr?.trim() || 'AGY_CLI_EMPTY_OUTPUT'
+        error: isModelUnavailable(stderr) ? MODEL_UNAVAILABLE : isAuthRequired(stderr) ? AUTH_REQUIRED : stderr?.trim() || 'AGY_CLI_EMPTY_OUTPUT'
       };
     }
 
@@ -528,7 +559,7 @@ async function singlePrompt({
       }
       return {
         success: false,
-        error: isModelUnavailable(errText) ? MODEL_UNAVAILABLE : errText,
+        error: isModelUnavailable(errText) ? MODEL_UNAVAILABLE : isAuthRequired(errText) || isAuthRequired(stderr) ? AUTH_REQUIRED : errText,
         details: parsed
       };
     }
@@ -563,7 +594,7 @@ async function singlePrompt({
     }
     return {
       success: false,
-      error: isModelUnavailable(error.stderr) ? MODEL_UNAVAILABLE : error.code === 'ETIMEDOUT' ? 'TIMEOUT' : (error.message || 'AGY_CLI_FAILED')
+      error: isModelUnavailable(error.stderr) ? MODEL_UNAVAILABLE : isAuthRequired(error.stderr) || isAuthRequired(error.message) ? AUTH_REQUIRED : error.code === 'ETIMEDOUT' ? 'TIMEOUT' : (error.message || 'AGY_CLI_FAILED')
     };
   }
 }

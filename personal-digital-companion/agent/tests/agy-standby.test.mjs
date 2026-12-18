@@ -88,6 +88,44 @@ if (args[0] === 'models') {
   assert.equal(agyStandbyReady(),false);
 });
 
+test('agy models 遭遇账号风控/认证失效或查询异常时区分错误码', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-auth-err-'));
+  const script = join(dir, 'agy-auth.mjs');
+  const state = join(dir, 'state.txt');
+  const previous = process.env.FEIYUE_AGY_PATH;
+  process.env.FEIYUE_AGY_PATH = script;
+  t.after(() => {
+    stopAgyStandby();
+    if (previous === undefined) delete process.env.FEIYUE_AGY_PATH;
+    else process.env.FEIYUE_AGY_PATH = previous;
+    rmSync(dir, {recursive: true, force: true});
+  });
+  writeFileSync(script, `
+import {readFileSync} from 'node:fs';
+const mode = readFileSync(${JSON.stringify(state)}, 'utf8');
+if (mode === 'eligibility') {
+  console.error('Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.');
+  process.exit(1);
+}
+if (mode === 'query-fail') {
+  console.error('WSL transport error');
+  process.exit(1);
+}
+console.log('gemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)');
+`);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  writeFileSync(state, 'eligibility');
+  assert.deepEqual(await runAgyPrompt({prompt: '测试'}), {success: false, error: 'AGY_AUTH_REQUIRED'});
+  assert.deepEqual(await runAgyIsolated({prompt: '借用'}), {success: false, error: 'AGY_AUTH_REQUIRED'});
+  const talk = createAgyConversation();
+  t.after(() => talk.close());
+  assert.deepEqual(await talk.ask('会话'), {result: null, fresh: true, error: 'AGY_AUTH_REQUIRED'});
+  writeFileSync(state, 'query-fail');
+  now += 2 * 60_000;
+  assert.deepEqual(await runAgyPrompt({prompt: '测试'}), {success: false, error: 'AGY_MODELS_QUERY_FAILED'});
+});
+
 test('开启待命后用预热进程应答，用完即弃并立刻预热下一个',async t=>{
   withFake(t);
   startAgyStandby();

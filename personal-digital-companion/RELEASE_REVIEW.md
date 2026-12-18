@@ -4522,3 +4522,30 @@ WSL2 的交互式 AGY 偏好已设为 Hydrogen Medium。绯月恢复后在正式
 - 向旧进程 PID `13176` 发送正常关闭信号后退出，等待 5 秒并核实 `8765` 端口已释放。
 - 重启后新实例 PID `5356`（启动时间 `2026-12-18T15:16:37.944Z` / `2026-12-19 00:16:37 JST`）在线，独立回读 `GET http://127.0.0.1:8765/infoguide` 返回 `version: 9`、`profile` 指向 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion\output\desktop-profile`，实装 `desktop/x-article.mjs` SHA-256 核对为 `F9FF6C35C0D3CC57AD88651872D2288A3876595754581C0BCF683E805AEED8FD`，与源码一致。
 - Git 提交/推送与花园登记待用户验收或确认后执行。
+
+---
+
+## 2026-12-19 JST · 绯月 AGY 认证失效与查询异常错误码区分
+
+### 需求、目标及基线
+
+排查发现 `agy-wsl` 账号触发 Google 服务端 `Eligibility check failed` 后，`resolveAgyModel()` 静默吞掉 `stderr`，导致流量日志连续 8 天统一记为 `AGY_LIGHT_MODEL_UNAVAILABLE` 并切半岛兜底，不易识别风控掉线。用户确认补齐区分错误码，并明确指令「关闭绯月，然后部署，不需要重启，不登记花园，commit & push」。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+- 源码基线：`G:\selftool\WebCharacter\personal-digital-companion`（Git HEAD `e87840d` 之上仅本次 `desktop/agy-cli-client.mjs`、`agent/tests/agy-standby.test.mjs` 与本节记录，其余未提交文件保留在工作区不入库、不部署）。
+- 正式安装基线：关闭前主进程 PID `5416`。
+
+| 安装文件 | 原 SHA-256 | 候选 SHA-256 | 前后行为变化 |
+| --- | --- | --- | --- |
+| `desktop/agy-cli-client.mjs` | `A82B5757DD2FFA21818F6EC2E95EAF57EDEEF85511E8F39E648BB91C323F97DE` | `8020860C57F25F7F24D0CAB6784D4B2A423912C57CB22010D49003CF2A661D17` | `agy models` 失败或报错时被静默吞掉并统一归为 `AGY_LIGHT_MODEL_UNAVAILABLE` → 识别账号资格风控/未登录/需验证输出固定短码 `AGY_AUTH_REQUIRED`，`RESOURCE_EXHAUSTED` 触发熔断，其余查询异常输出 `AGY_MODELS_QUERY_FAILED`；仅确实无轻量模型时保留 `AGY_LIGHT_MODEL_UNAVAILABLE`，并在 `startSpare`/`sendTurn`/`singlePrompt` 透传 `AGY_AUTH_REQUIRED`（不把认证链接写入日志）。 |
+
+### 数据库/配置兼容性与恢复方案
+
+- 无业务数据库、SQLite、配置文件、`desktop-bundle` 构建副本或启动项变更；跳过业务库备份。
+- 备份路径：`G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion\output\install-backup-agy-auth-error-20261219\desktop\agy-cli-client.mjs`。如需恢复，将该备份覆盖回 `desktop/agy-cli-client.mjs` 即可。
+
+### 实测与正式部署回执
+
+- 语法校验：`node --check G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion\desktop\agy-cli-client.mjs` 退出码 `0`。
+- 单元测试：`node --test --test-timeout=30000 agent/tests/agy-standby.test.mjs agent/tests/agy-cli.test.mjs agent/tests/agy-bandao-fallback.test.mjs agent/tests/borrow-agy.test.mjs agent/tests/private-chat-agy.test.mjs` 全部通过（28/28；附带运行的 `bandao-cooldown.test.mjs` 第 179 行存在 Windows 临时目录 `rmdir ENOTEMPTY` 既有清理失败，与本次无关）。
+- 实装回执：2026-12-19 00:38 JST 关闭绯月主进程 PID `5416` 及全部子进程，核实残留绯月进程数 `0`、`8765` 监听数 `0`；完成原文件备份与替换，复算已安装 `desktop/agy-cli-client.mjs` SHA-256 为 `8020860C57F25F7F24D0CAB6784D4B2A423912C57CB22010D49003CF2A661D17`，与源码一致。
+- 按用户指令：**未重启绯月**（保持关闭状态）、**已跳过花园登记**。
