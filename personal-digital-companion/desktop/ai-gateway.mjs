@@ -52,13 +52,18 @@ function createBandaoFallback(){
   };
 }
 
+// 临时开关：暂时用 AGY CLI 代替本机 4B 访问（含 direct 直连与 onDevice 任务）；
+// 恢复本机 4B 时改为 false 即可，withOnDevice 逻辑完整保留。
+const TEMP_AGY_REPLACES_LOCAL_AI=true;
+
 // 业务模块拿到的 AI 对象就是这里返回的 localModel：memory（结构化）、work、analyze（对话）。
 // 本机后端：已安装 AGY CLI 时用它（常驻备用进程，随时待命；访问失败时由半岛文字兜底），否则装配本机 4B；base 可由测试或调用方注入。
-// AGY 实际在云端推理，直连另配一份本机 4B（按需装载），见 withOnDevice。
-export function createLocalAi({base,utilityProcess,modelPath,file,log,onBusy,safeStorage,useAgy=true,agyFallback}={}){
+// AGY 实际在云端推理，直连原另配一份本机 4B（按需装载），见 withOnDevice；临时开关开启时一并由 AGY CLI 代替。
+export function createLocalAi({base,utilityProcess,modelPath,file,log,onBusy,safeStorage,useAgy=true,agyFallback,replaceLocalWithAgy=TEMP_AGY_REPLACES_LOCAL_AI}={}){
   const fallback=agyFallback===undefined?createBandaoFallback():agyFallback;
+  const agy=useAgy&&isAgyInstalled()?createAgyCliModel({log,fallback}):null;
   const device=()=>utilityProcess?createBalancedLocalModel({utilityProcess,modelPath,log,localFirst:true,taskDevice:'gpu'}):null;
-  const model=base??withOnDevice(useAgy&&isAgyInstalled()?createAgyCliModel({log,fallback}):null,device());
+  const model=base??(replaceLocalWithAgy&&agy?agy:withOnDevice(agy,device()));
   if(!model)return null;
   try{return createAiWorkflowModel({model,file,log,onBusy,safeStorage});}
   catch(error){

@@ -1,3 +1,46 @@
+## 2026-12-19 绯月暂时用 AGY CLI 代替本机 4B AI 访问
+
+状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：本机 4B（`Qwen3.5-4B`）在知识查证（`knowledge-research` · `规范化与核对通论`）等任务中触发 `LOCAL_AI_CONTEXT_BUDGET`，用户要求「暂时用 agy cli 代替本地 ai 访问」。
+- **核心变更**：
+  - `desktop/ai-gateway.mjs` 新增临时开关 `TEMP_AGY_REPLACES_LOCAL_AI = true`（`createLocalAi` 支持可选参数 `replaceLocalWithAgy`）。
+  - 变更前：AGY CLI 已安装时，普通任务走 AGY CLI，带 `onDevice: true` 的任务与 `hint: 'direct'` 直连对话/预热通过 `withOnDevice` 交由本机 4B（`Qwen3.5-4B`）执行。
+  - 变更后：临时开关开启且 AGY CLI 已安装时，`createLocalAi` 直接使用 `createAgyCliModel`，不再装配本机 4B 进程，原本走本机 4B 的 `onDevice: true` 任务及 `direct` 直连全部改走 AGY CLI。`withOnDevice` 逻辑完整保留，后续恢复本机 4B 只需将 `TEMP_AGY_REPLACES_LOCAL_AI` 改回 `false`。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，提交 `428e9ba`；纯代码发布，无数据库结构或业务数据变更，按规则跳过数据库备份。
+- **涉及文件（1 个 `desktop/*.mjs`）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/ai-gateway.mjs` | `B66D8C69873C4163` | `529439CBE6DD4061` |
+
+- **回退方案**：安装前原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-agy-replace-local-20261219\install-backup\desktop\ai-gateway.mjs`。若运行异常，退出新实例、等待 5 秒后按备份反向覆盖恢复并重新启动即可。
+
+### 实测验证与未完成验证
+
+- `node --check desktop/ai-gateway.mjs`（源码及安装目录均通过，退出码 0）。
+- `node --test --test-timeout=30000 agent/tests/direct-local.test.mjs`：**7/7 通过**（含新增 `createLocalAi` 临时用 AGY CLI 代替本机 4B 的验证，确认 `onDevice: true` 与 `hint: 'direct'` 走 AGY CLI 且不拉起 `utilityProcess.fork`）。
+- `node --test --test-timeout=30000 agent/tests/ai-gateway-guard.test.mjs`：**3/3 通过**。
+- `node --test --test-timeout=30000 agent/tests/agy-bandao-fallback.test.mjs`：涉及本次改动的直连断言（临时模式走 AGY / `replaceLocalWithAgy: false` 恢复 `LOCAL_AI_NOT_READY`）通过；第 125 行因环境已配 Gemini Decisions API 密钥命中 `v1beta/decisions` 失败，属既有测试环境差异。
+- 未直接调用真实 `agy` CLI（仅使用本地测试桩 `fake-agy.mjs`）；实机知识查证与直连走 AGY CLI 留待重启后实机观察。
+
+### 实装与花园登记回执
+
+- **实装完成（2026-12-19 22:54 JST）**：`desktop/ai-gateway.mjs` 已备份至 `G:\selftool\WebCharacter\work\feiyue-agy-replace-local-20261219\install-backup\desktop\ai-gateway.mjs`，替换并核对 SHA-256（`B66D8C69873C4163` → `529439CBE6DD4061`）与 `node --check` 语法检查通过。
+- **常驻启动验收**：旧进程正常退出并等待 5 秒确认进程与 8765 端口清空后，清除 `ELECTRON_RUN_AS_NODE` 并通过桌面 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk`；独立命令复测主进程 **PID `29704`** 持续存活（启动时间 `2026-12-19 22:55:00 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`（REST v9）。
+- **花园登记已入队待回执**：核对线上基线修订 `269`，将 `registration.json` 与 `step-001.sql` 提交至 `G:\cloudflare\myapp`（本地提交 `5dc10a1b4629becb0d9930488301caf6df66c64f`，未 push 主站），并于 `2026-12-19 22:58:05 JST` 向绯月 `POST /v1/batches` 入队成功（`HTTP 202`）：
+  - 批次编号：`feiyue-agy-replace-local-20261219`
+  - 确认摘要：`b4f25ea49bab21e96b634c870db5e66613cca229d29d9645419c1681fc1be408`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#148` 与明细 `#250`，版本 `36.4 → 36.5`；队列状态 `state = queued`、`position = 1`、`used = 1/20`。
+- 源码 `WebCharacter` Git 提交与远端推送待用户指令。
+
+---
+
 ## 2026-12-19 绯月接入 Gemini Decisions API 与「此刻所想」忙闲窥屏重构
 
 状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {withOnDevice} from '../../desktop/ai-gateway.mjs';
+import {join,resolve} from 'node:path';
+import {createLocalAi,withOnDevice} from '../../desktop/ai-gateway.mjs';
+import {resetAgyResourceExhausted,stopAgyStandby} from '../../desktop/agy-cli-client.mjs';
 import {createAiWorkflowModel} from '../../desktop/ai-workflow-model.mjs';
 import {createConversationThreads} from '../../desktop/conversation-threads.mjs';
 import {createThreadReplies} from '../../desktop/conversation-thread-replies.mjs';
@@ -101,4 +102,29 @@ test('直连情绪事件不作为之后主动行动的素材',t=>{
   assert.deepEqual(store.recentFacts().map(fact=>fact.ref),['chat/b']);
   assert.equal(store.fact('chat/a'),null);
   assert.equal(store.fact('chat/b').title,'今天晚饭想吃面');
+});
+
+test('临时开关开启时 createLocalAi 用 AGY CLI 代替本机 4B 处理 onDevice 任务与 direct 对话',async t=>{
+  const prevPath=process.env.FEIYUE_AGY_PATH;
+  process.env.FEIYUE_AGY_PATH=resolve('agent/tests/fixtures/fake-agy.mjs');
+  let forked=0;
+  const ai=createLocalAi({
+    file:':memory:',
+    useAgy:true,
+    utilityProcess:{fork(){forked++;throw Error('不应启动本机 4B');}},
+    modelPath:join(tmpdir(),'unused-qwen.gguf'),
+    agyFallback:null
+  });
+  t.after(async()=>{
+    await ai.close();
+    stopAgyStandby();
+    resetAgyResourceExhausted();
+    if(prevPath===undefined)delete process.env.FEIYUE_AGY_PATH;else process.env.FEIYUE_AGY_PATH=prevPath;
+  });
+  const schema={type:'object',properties:{answer:{enum:['是','否']}},required:['answer'],additionalProperties:false};
+  const res=await ai.memory('材料','规范化与核对通论',schema,AbortSignal.timeout(10_000),{name:'knowledge-research',stage:'规范化与核对通论',aiPrivate:true,onDevice:true});
+  assert.deepEqual(res,{answer:'是'});
+  const direct=await ai.analyze('测试直连',{hint:'direct',signal:AbortSignal.timeout(10_000)});
+  assert.match(direct.reply,/你好，第\d+轮/);
+  assert.equal(forked,0);
 });

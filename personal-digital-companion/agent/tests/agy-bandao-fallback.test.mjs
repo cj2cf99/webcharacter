@@ -102,11 +102,17 @@ test('createLocalAi 与 createPrivateModel 在 AGY 访问失败（如额度耗�
   assert.equal(speechRes.kind, 'chat');
   assert.equal(speechRes.reply, '好的老公，我在呢。');
 
-  // 直连只走本机：无本机模型时直接报错，不走 AGY 也不触发半岛兜底
+  // 临时模式下直连也由 AGY CLI 代替（AGY 失败时同样走半岛兜底）
+  const directViaAgy = await ai.analyze('直连测试', {hint: 'direct'});
+  assert.equal(directViaAgy.reply, '好的老公，我在呢。');
+
+  // 关闭临时开关后恢复直连只走本机：无本机模型时直接报错，不走 AGY 也不触发半岛兜底
+  const strictAi = createLocalAi({file: ':memory:', useAgy: true, replaceLocalWithAgy: false});
+  t.after(() => strictAi.close());
   const callsBeforeDirect = calls.length;
-  const directRes = await ai.analyze('直连测试', {hint: 'direct'});
+  const directRes = await strictAi.analyze('直连测试', {hint: 'direct'});
   assert.equal(directRes.error, 'LOCAL_AI_NOT_READY');
-  assert.equal(calls.length, callsBeforeDirect, '直连只走本机，不得触发半岛兜底');
+  assert.equal(calls.length, callsBeforeDirect, '恢复本机模式后直连只走本机，不得触发半岛兜底');
 
   // 专聊模型同样具备半岛兜底
   const privateModel = createPrivateModel({useAgy: true, modelPath: join(tmpdir(), 'unused.gguf'), log: entry => logs.push(entry)});
