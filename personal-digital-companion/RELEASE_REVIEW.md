@@ -1,3 +1,49 @@
+## 2026-12-25 绯月新闻自主查证收紧、去追问与防连续选题
+
+状态为已安装、独立常驻启动并验收通过，花园登记已提交。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：排查主动询问与知识库自主查询盯着新闻查的原因；要求新闻主题改为自主查询并向用户寻求确认（而非质疑和提问），保留少量新闻、不挤压日常素材并做收紧处理，且强行限制上一条为新闻来源时下一条不能连续使用新闻素材。
+- **核心变更**：
+  - `desktop/knowledge-research.mjs`：每日新闻自主查证上限由 2 条收紧至 1 条，并新增连续新闻拦截（`store.journal('research', { limit: 1 })[0]?.news` 为真时跨日亦不可连续查新闻，须间隔至少一条非新闻查证）；将 `quotaReached()` 前置到 `discover()` 调模型之前；`news && !manual` 查证通过后改为写入带完整定义/做法/出处的知识库待确认草稿（`state: 'pending', clueOnly: true`），不再静默入库或触发私论追问。
+  - `desktop/personality-nags.mjs`：`learnInIdle(signal, news)` 拆分为日常与新闻两路；`poll()` 优先级调整为「日常自主查证 → 日常主动询问候选 → 少量新闻自主查证 → 情绪主动决策」，且 `news = true` 不调用 `enqueueResearch()`。
+  - `desktop/personality-diary.mjs`：导出 `stripNewsDiaryBlocks(body)` 过滤 `【热点新闻】` 区块；日记逐条与纯新闻整批成稿均不再为 `热点新闻` 提取 `threads`（未解悬念），并同步收紧提示词。
+  - `desktop/diary-audit.mjs`：手记质问提取线索前通过 `stripNewsDiaryBlocks()` 剔除 `【热点新闻】` 区块，避免因新闻进展口径变化发起质疑。
+  - `desktop/shell.mjs`：`researchRecords(false)` 读取手记正文时通过 `stripNewsDiaryBlocks()` 剔除 `【热点新闻】` 区块，防止新闻混入日常素材并绕过新闻配额。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `d5fb446`；纯代码发布，无数据库结构或业务数据变更，按规则跳过数据库备份。
+- **涉及文件（5 个 `desktop/*.mjs`）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/knowledge-research.mjs` | `12F3E48F6798536D` | `74E493FD3772FE5B` |
+| `desktop/personality-nags.mjs` | `4D4AEF8BC095F399` | `665DD89063366423` |
+| `desktop/personality-diary.mjs` | `20613A3D39341BFB` | `E701E135CD26EEC9` |
+| `desktop/diary-audit.mjs` | `3A5AECF69D831313` | `8786241160641AEF` |
+| `desktop/shell.mjs` | `451C3A32AF5D2034` | `C45CE3292B26B8E3` |
+
+- **回退方案**：安装前原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-news-topic-tighten-20261225\install-backup\desktop\`。若异常，退出新实例、等待 5 秒后按备份反向覆盖并重新启动即可。
+
+### 实测验证与未完成验证
+
+- `node --check desktop/shell.mjs` 及 5 个安装目标文件语法检查通过（退出码 0）。
+- `node --test --test-timeout=30000 agent/tests/knowledge-library.test.mjs agent/tests/personality-memory.test.mjs agent/tests/diary-audit.test.mjs`（屏蔽本机 `decisions-api-free` 环境变量运行）：**84/84 全部通过**（含新增新闻草稿确认流、不挤占日常候选、跨日连续新闻拦截、热点新闻不生成悬念与手记质问忽略新闻区块用例）。
+- 实机重启后的长期轮询选题分布留待重启后观察。
+
+### 实装与花园登记回执
+
+- **实装完成（2026-12-25 23:42 JST）**：上述 5 个 `desktop/*.mjs` 已备份至 `G:\selftool\WebCharacter\work\feiyue-news-topic-tighten-20261225\install-backup\desktop\`，覆盖安装并核对 SHA-256 与 `node --check` 全部通过。
+- **常驻启动验收**：旧进程（PID `29420` 等）正常退出并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 并通过桌面 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk`；独立命令复测主进程 **PID `27808`** 持续存活（启动时间 `2026-12-25 23:46:26 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`（REST v9）。
+- **花园登记回执**：核对线上基线修订 `280`，将 `registration.json` 与 `step-001.sql` 提交至 `G:\cloudflare\myapp`（本地提交 `219a0d9d9d8768a9137f787439e6c046e8558914`，未 push 主站），并于 `2026-12-25 23:47:28 JST` 向绯月 `POST /v1/batches` 入队成功；步骤已核验落库（修订 `280 → 281`）：
+  - 批次编号：`feiyue-news-topic-tighten-20261225`
+  - 确认摘要：`3a72fe8a62b59ea8d610ad0a1d1a0e7ab617e675b1b55d45b9c23751fce607a2`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#156` 与明细 `#262`，版本 `36.6 → 36.7`。
+
+---
+
 ## 2026-12-25 绯月手记润色避让未同步草稿与遗留草稿防阻塞修复
 
 状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

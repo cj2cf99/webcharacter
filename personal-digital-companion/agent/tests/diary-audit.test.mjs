@@ -400,3 +400,25 @@ test('实际气泡与待确认入口验证 ID，稍后和拒绝分开，附件�
   f.ipcMain.emit('screen-qa:close',f.event(host.panel),{reason:'later'});
   assert.equal(left,'later');
 });
+
+test('手记质问忽略热点新闻区块，不因新闻内容发起质疑',async t=>{
+  const {DB,sqlite,close}=openTestDatabase();
+  sqlite.exec(readFileSync(new URL('../migrations/016-personality-memory.sql',import.meta.url),'utf8'));
+  const myMainStorage=bucketFixture();
+  const req=(path,options)=>personalityMemory(new Request('https://test/api/memory/'+path,options),{DB,myMainStorage},'fixture');
+  const post=(path,body)=>req(path,{method:'POST',body:JSON.stringify(body)});
+  assert((await post('diaries',{day:'2026-11-21',batch:'n1',body:'【热点新闻】\n来源摘记：某事件最新通报人数调整。\n当时的评价：持续关注。',summary:'新闻',mood:'平静',tags:[],weather:'晴',threads:[]})).ok);
+  assert((await post('diaries',{day:'2026-11-20',batch:'n2',body:'【热点新闻】\n来源摘记：某事件昨日初报人数不同。\n当时的评价：持续关注。',summary:'新闻',mood:'平静',tags:[],weather:'晴',threads:[]})).ok);
+  const profile=mkdtempSync(join(tmpdir(),'feiyue-audit-news-'));
+  let calls=0;
+  const store=createPersonalityDiary({
+    profile,now:()=>start,weather:()=>[],memory:{archiveDays:()=>[],read:()=>[],readTasks:()=>[]},
+    request:(url,options)=>req(url.slice('/api/memory/'.length),options),
+    model:{memory:async()=>{calls++;throw Error('不应把纯热点新闻手记送去质问比对');}}
+  });
+  const nags=createPersonalityNags({store,now:()=>start,idle:()=>true,canContinue:()=>true,show:async()=>true});
+  t.after(async()=>{await nags.close();store.close();close();rmSync(profile,{recursive:true,force:true});});
+  const result=await nags.pollAudit(signal);
+  assert.equal(result,'近七天手记没有新的关键疑点');
+  assert.equal(calls,0);
+});

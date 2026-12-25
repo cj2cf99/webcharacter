@@ -52,7 +52,7 @@ import {attachReminderReview} from './reminder-review-host.mjs';
 import {attachTaskInbox} from './task-inbox-host.mjs';
 import {createConversationTranscription,prepareConversationBatch} from './conversation-transcription.mjs';
 import {generateDeepSeekDraft} from './transcription-deepseek.mjs';
-import {createPersonalityDiary} from './personality-diary.mjs';
+import {createPersonalityDiary,stripNewsDiaryBlocks} from './personality-diary.mjs';
 import {createEmotionService} from './emotion-service.mjs';
 import {inclinations} from './emotion-core.mjs';
 import {createTopicMemory} from './topic-memory.mjs';
@@ -594,7 +594,7 @@ export async function startDesktop(electron,options={}){
         if(news)return [...checks.newsDiary(today),...checks.newsDiary(yesterday)].map(row=>row.text);
         const turns=[...screenQuestion.threadArchive(today),...screenQuestion.threadArchive(yesterday)];
         return [...turns.filter(turn=>!turn.direct&&!turn.localOnly&&!turn.knowledgePrivate&&!turn.image).slice(0,7).map(turn=>turn.question),
-          ...diary.pages(yesterday).slice(0,5).map(page=>page.body),
+          ...diary.pages(yesterday).slice(0,5).map(page=>stripNewsDiaryBlocks(page.body)).filter(Boolean),
           ...diary.nags().filter(n=>!n.localOnly).slice(0,4).map(n=>n.talk?.findLast(turn=>turn.who==='你')?.text)];
       },
       onAnswered:async n=>{

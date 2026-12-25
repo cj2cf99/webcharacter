@@ -324,16 +324,13 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
     return enqueue({source:'curiosity',source_id:'knowledge/'+result.id+'/'+result.revision,title:result.term,reason:'知识库 · 私论',
       knowledgeDraft:result.id,knowledgeClue:result.clue,localContext:result.context,localOnly:true},{prompt,mood:'好奇'});
   }
-  async function learnInIdle(signal){
+  async function learnInIdle(signal,news=false){
     if(!researchRecords||!knowledge?.research||!canContinue())return null;
-    for(const news of [false,true]){
-      const result=await knowledge.research.discover({records:await researchRecords(news),news,signal});
-      if(result.state==='saved')return {detail:'已收录通论 · '+result.text};
-      if(result.state==='pending'){
-        enqueueResearch(result);
-        return {detail:result.text};
-      }
-      if(result.state==='failed'||result.state==='busy')return null;
+    const result=await knowledge.research.discover({records:await researchRecords(news),news,signal});
+    if(result.state==='saved')return {detail:'已收录通论 · '+result.text};
+    if(result.state==='pending'){
+      if(!news)enqueueResearch(result);
+      return {detail:result.text};
     }
     return null;
   }
@@ -386,7 +383,7 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
       progress({stage:'核对待续事项'});
       try{await store.refresh?.(signal);}catch{signal.throwIfAborted();}
       if(pendingQuestions().length>=pendingLimit)return {detail:remind()};
-      const learned=await learnInIdle(signal);
+      const learned=await learnInIdle(signal,false);
       if(learned)return learned;
       let pool=[];
       try{pool=await candidates(signal);}catch(error){signal.throwIfAborted();if(!initiative&&!pending())throw error;}
@@ -410,6 +407,8 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
           }
         }
       }
+      const newsLearned=await learnInIdle(signal,true);
+      if(newsLearned)return newsLearned;
       if(pending())return {detail:remind()};
       if(initiative){
         emotion.store.pool.closeSources(store.nags().map(questionTarget));

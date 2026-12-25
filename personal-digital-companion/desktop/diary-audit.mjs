@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {tokyoDay} from './conversation-history.mjs';
-import {cleanMemory} from './personality-diary.mjs';
+import {cleanMemory,stripNewsDiaryBlocks} from './personality-diary.mjs';
 import {readInteractionSkill} from './interaction-skills.mjs';
 import {untilAbort} from './chat-budget.mjs';
 import {isPendingQuestion,pendingLimit,questionTarget,questionText as question,sameQuestion} from './pending-questions.mjs';
@@ -78,7 +78,8 @@ export function createDiaryAudit({store,show,idle,canContinue,save,protectReply,
   async function discover(write,signal){
     const used=new Set(store.nags().map(questionTarget));
     const today=tokyoDay(now()),from=tokyoDay(now()-6*dayMs);
-    const pages=store.pages(from).filter(p=>p.day<=today&&p.body.trim()&&p.body!=='无所事事的一天');
+    const pages=store.pages(from).map(p=>({...p,body:stripNewsDiaryBlocks(p.body)}))
+      .filter(p=>p.day<=today&&p.body&&p.body!=='无所事事的一天');
     if(!pages.some(p=>!used.has('audit/'+pageKey(p))))return;
     const run=state.run;
     const quotes=[];

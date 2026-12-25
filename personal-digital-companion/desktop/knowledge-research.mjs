@@ -160,6 +160,12 @@ export function createKnowledgeResearch({store,model,inspect,search=searchKnowle
       throw error;
     }
   }
+  function quotaReached(news,at=now()){
+    const history=store.journal('research',{since:dayStart(at),limit:1000});
+    if(history.length>=10)return true;
+    if(!news)return false;
+    return history.filter(row=>row.news).length>=1||Boolean(store.journal('research',{limit:1})[0]?.news);
+  }
   async function investigate({term,context='',question='',manual=false,news=false,force=false,id,draftId,signal},tracking){
     const {trace}=tracking;
     const draft=draftId?store.detail(draftId,true):null;
@@ -204,14 +210,14 @@ export function createKnowledgeResearch({store,model,inspect,search=searchKnowle
         .some(entry=>entry.draftId===pending.id&&entry.contextKey===contextKey);
       if(!context||sameContext)return {state:'pending',id:pending.id,text:'这项已有待确认草稿。'};
     }
-    const at=now(),history=store.journal('research',{since:dayStart(at),limit:1000});
+    const at=now();
     const previousMonth=new Date(at+9*3600000),day=previousMonth.getUTCDate();
     previousMonth.setUTCDate(1);
     previousMonth.setUTCMonth(previousMonth.getUTCMonth()-1);
     const lastDay=new Date(Date.UTC(previousMonth.getUTCFullYear(),previousMonth.getUTCMonth()+1,0)).getUTCDate();
     previousMonth.setUTCDate(Math.min(day,lastDay));
-    if(!force&&(!manual&&(history.length>=10||news&&history.filter(row=>row.news).length>=2)||
-      !manual&&store.journal('research',{since:+previousMonth-9*3600000,limit:1000}).some(row=>row.keys.includes(key(term)))))
+    if(!force&&!manual&&(quotaReached(news,at)||
+      store.journal('research',{since:+previousMonth-9*3600000,limit:1000}).some(row=>row.keys.includes(key(term)))))
       return {state:'skip'};
     const priority=manual?6:3;
     const initialFocus=publicTopics.has(context.trim())?searchFocus(context.trim(),term,[]):'';
@@ -351,7 +357,8 @@ export function createKnowledgeResearch({store,model,inspect,search=searchKnowle
     const body={title:target?.body.title??title,aliases:[...new Set([...(target?.body.aliases??[]),...aliases,title])],
       definition,cases:action?[{when:clean(context,500)||'了解该概念',do:action}]:[],curiosity,links:target?.body.links??[],
       source:finalReference?'通论 · '+finalReference.title+'\n'+finalReference.url:''};
-    if(accepted(v,sources)&&target?.state!=='disabled'&&!v.contradicts){
+    const newsConfirm=Boolean(news&&!manual);
+    if(!newsConfirm&&accepted(v,sources)&&target?.state!=='disabled'&&!v.contradicts){
       memo.keys=[...new Set([term,title,...aliases].map(key).filter(Boolean))];
       const old=target?.body;
       const added=old?body.cases.filter(item=>!old.cases.some(value=>key(value.when)===key(item.when))):body.cases;
@@ -372,18 +379,19 @@ export function createKnowledgeResearch({store,model,inspect,search=searchKnowle
       return {state:'saved',id:learned.id,closedDraftId,text:'已收录「'+learned.body.title+'」。'+detail};
     }
     const correction=Boolean(accepted(v,sources)&&(v.contradicts||target?.state==='disabled'));
+    const readyDraft=Boolean(correction||newsConfirm&&accepted(v,sources));
     const clue=finalReference?definition:'';
-    const savedDraft=store.draft({term,body:correction?body:{...body,title:current?.body.title??term,
+    const savedDraft=store.draft({term,body:readyDraft?body:{...body,title:current?.body.title??term,
       aliases:current?.body.aliases??[],definition:'',cases:[],
       source:[finalReference&&'候选来源 · '+finalReference.title+'\n'+finalReference.url,clue&&'公开解释线索\n'+clue].filter(Boolean).join('\n\n')},
       cardId:target?.id,replace:force,id:draftId});
     store.updateResearchNote(receipt,{...memo,draftId:savedDraft.id,contextKey,...(sources.length?{publicEvidence:{query,
-      ...(correction?{definition,sources:confirmedSources(sources,v.reference,title)}:{sources})}}:{})});
+      ...(readyDraft?{definition,sources:confirmedSources(sources,v.reference,title)}:{sources})}}:{})});
     return {state:'pending',id:savedDraft.id,revision:savedDraft.revision,term:savedDraft.body.title,context,question:clean(v?.question,250)||'这里的「'+term+'」具体指什么？',
-      clue,clueOnly:correction,text:correction?'已生成修订稿，请核对后确认。':'已放入待确认，补足依据后可收录。'};
+      clue,clueOnly:Boolean(correction||newsConfirm),text:correction?'已生成修订稿，请核对后确认。':newsConfirm?'已生成新闻查证草稿，请核对后确认。':'已放入待确认，补足依据后可收录。'};
   }
   async function discover({records,news=false,signal}){
-    if(!records?.length||active)return {state:'skip'};
+    if(!records?.length||active||quotaReached(news))return {state:'skip'};
     const candidates=records.filter(Boolean).slice(0,16).map(value=>clean(value,1000));
     if(!candidates.length)return {state:'skip'};
     const counts=new Map();

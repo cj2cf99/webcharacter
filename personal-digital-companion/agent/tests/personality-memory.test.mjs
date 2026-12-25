@@ -805,7 +805,7 @@ test('日记来源纳入热点新闻一句话，正确归属且不重复写入',
         prompts.push({prompt,required:s.required,text});
         if(s.required.includes('review'))return {review:'看到这条新闻挺有意思。'};
         if(s.required.includes('mood'))return {mood:'好奇'};
-        return {text:'看到了今天的几条热点新闻。',comment:'我也跟着关注一下。',summary:'看新闻',tags:'新闻',thread:''};
+        return {text:'看到了今天的几条热点新闻。',comment:'我也跟着关注一下。',summary:'看新闻',tags:'新闻',thread:'这条新闻后续怎么看？'};
       }
     }
   });
@@ -816,6 +816,7 @@ test('日记来源纳入热点新闻一句话，正确归属且不重复写入',
   assert.match(page.body,/【热点新闻】/);
   assert.match(page.body,/某公司发布新一代低功耗芯片/);
   assert.match(page.summary,/热点新闻：/);
+  assert.deepEqual(page.threads,[],'热点新闻不生成日记未解悬念');
   assert(prompts.some(p=>p.required.includes('review')&&p.prompt.includes('不要当作夫君的经历')));
   const countBefore=prompts.length;
   await store.run('diary',sig);
@@ -840,7 +841,7 @@ test('日记来源纳入热点新闻一句话，正确归属且不重复写入',
       shortDiaryReviews:true,
       writeLargeDiary:async({records})=>{
         largeRecords.push(...records);
-        return {paragraphs:[{body:'今天看了两条热点新闻。',comment:'世界变化真快。'}],threads:[]};
+        return {paragraphs:[{body:'今天看了两条热点新闻。',comment:'世界变化真快。'}],threads:['新闻里的芯片值得买吗？']};
       }
     }
   });
@@ -849,4 +850,5 @@ test('日记来源纳入热点新闻一句话，正确归属且不重复写入',
   assert.equal(largeRecords.length,2);
   assert.deepEqual(largeRecords.map(r=>r.source),['热点新闻','热点新闻']);
   assert.deepEqual(largeRecords.map(r=>r.content),['日本社会 · 东京地铁周末延长运营','科技 · 某公司芯片公布发售价格']);
+  assert.deepEqual(store2.pages().find(p=>p.day===day).threads,[],'纯热点新闻整批成稿不生成悬念');
 });

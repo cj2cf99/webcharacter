@@ -12,6 +12,9 @@ import {analyzeKnowledgeSources,searchKnowledgeSources} from '../../desktop/publ
 import {createConversationThreads} from '../../desktop/conversation-threads.mjs';
 import {createThreadReplies} from '../../desktop/conversation-thread-replies.mjs';
 import {createPersonalityNags} from '../../desktop/personality-nags.mjs';
+import {withOnDevice} from '../../desktop/ai-gateway.mjs';
+import {createAiWorkflowModel} from '../../desktop/ai-workflow-model.mjs';
+import {createAgyCliModel} from '../../desktop/agy-local-model.mjs';
 
 const positive={title:'月报存放',aliases:['未定稿报告'],definition:'月报是月度报告',cases:[{when:'未定稿',do:'放草稿区'}]};
 const privateText='合成知识隐私见证_6b1e52ed';
@@ -517,16 +520,15 @@ test('自主额度按东京日，网络失败不占次数，忽略项可以手�
   assert.equal(store.journal('research').length,0);
   fail=false;
   assert.equal((await research.run({term:'肉肉',news:true})).state,'pending');
-  assert.equal((await research.run({term:'新闻概念一',news:true})).state,'pending');
-  assert.equal((await research.run({term:'新闻概念二',news:true})).state,'skip');
-  for(let i=0;i<8;i++)assert.equal((await research.run({term:'记录概念'+i})).state,'pending');
+  assert.equal((await research.run({term:'新闻概念一',news:true})).state,'skip');
+  for(let i=0;i<9;i++)assert.equal((await research.run({term:'记录概念'+i})).state,'pending');
   assert.equal((await research.run({term:'记录超额'})).state,'skip');
   assert.equal(pulls,11);
   research.exclude('肉肉');
   at+=60000;
   assert.equal((await research.run({term:'肉肉'})).state,'skip');
   assert.equal((await research.run({term:'肉肉',manual:true,force:true})).state,'pending');
-  assert.equal((await research.run({term:'新闻概念二',news:true})).state,'pending');
+  assert.equal((await research.run({term:'新闻概念一',news:true})).state,'pending');
   assert.equal(pulls,13);
 });
 
@@ -680,6 +682,86 @@ test('长期规则只认直接原话，例外和冲突交给本机核对，不�
   assert.equal(conflict.cards.length,2);
 });
 
+test('本机自主查证只核对有命中的词条，保留弱命中和负向例外',async t=>{
+  const {store}=fixture(t).profile('research-budget');
+  const available=store.saveCard({kind:'positive',body:{...positive,title:'行程中的边走',aliases:[]}});
+  store.saveCard({kind:'negative',body:{...negative,title:'行程决策',aliases:[],condition:'决定路线',
+    exceptions:[{when:'现场情况变化',do:'重新确认'}]}});
+  for(const title of ['植栽浇水','海鸟迁徙','照片归档','皮鞋收纳'])
+    store.saveCard({kind:'positive',body:{...positive,title,aliases:[],supplement:'无关补充。'.repeat(220)}});
+  let calls=0;
+  const runtime=createKnowledgeRuntime({store,model:{async memory(payload,_instruction,_schema,_signal,options){
+    calls++;
+    assert.equal(options.onDevice,true);
+    assert.equal(options.aiPrivate,true);
+    const input=JSON.parse(payload);
+    assert.deepEqual(input.知识.map(card=>card.title),['行程中的边走','行程决策']);
+    assert.deepEqual(input.知识[1].exceptions,[{when:'现场情况变化',do:'重新确认'}]);
+    assert.deepEqual(input.已知疑问与错因,[]);
+    return {...noAnswer,state:'apply',cards:'C1',answer:'按需要逐步了解。'};
+  }}});
+  const options={scope:'active',learn:false,onDevice:true,context:{场景:'选择旅游线路'}};
+  const result=await runtime.inspect({...options,text:'边走边看是如何决定行程的？'});
+  assert.equal(result.rules?.[0].id,available.id);
+  assert.equal((await runtime.inspect({...options,text:'珊瑚怎么繁殖？'})).state,'continue');
+  assert.equal(calls,1);
+});
+
+test('自主查证的知识核对只交 AGY，保留手动本机核对并限制发送字段',async t=>{
+  const {store}=fixture(t).profile('research-judge-route');
+  store.saveCard({kind:'positive',body:{...positive,title:'园艺肉肉',aliases:[],definition:'多肉植物',
+    source:'卡片来源标记',curiosity:'私人感想标记',supplement:'卡外补充标记'}});
+  store.saveCard({kind:'positive',body:{title:'无关词条标记',definition:'海鸟科普',cases:[{when:'海边',do:'观鸟'}]}});
+  const seen=[],audit=[];
+  const local={close:async()=>{},async memory(input,_instruction,_schema,_signal,skill){
+    seen.push(skill.stage);
+    return skill.stage==='筛选待查概念'?{term:'肉肉',question:'肉肉在这里指什么？'}:noAnswer;
+  }};
+  let fail=false;
+  const agy=createAgyCliModel({ownsStandby:false,log:event=>audit.push(event),fallback:()=>assert.fail('不能调用半岛'),
+    async agyRun({prompt,schema,signal}){
+      assert(signal);
+      assert(schema.properties.state.enum.includes('apply'));
+      seen.push('AGY');
+      const input=JSON.parse(prompt.split('【任务内容】\n')[1]);
+      assert.deepEqual(input.上下文,{概念:'肉肉',场景:'得给窗台的肉肉浇水。'});
+      assert.deepEqual(input.知识.map(card=>card.title),['园艺肉肉']);
+      assert.doesNotMatch(prompt,/卡片来源标记|私人感想标记|卡外补充标记|无关词条标记|另一条材料标记/);
+      return fail?{success:false,error:'Command failed: '+prompt}:
+        {success:true,structuredOutput:{...noAnswer,state:'apply',cards:'C1',answer:'这里指多肉植物。'},agyModel:'test-medium'};
+    }});
+  const model=createAiWorkflowModel({file:':memory:',model:withOnDevice(agy,local)});
+  t.after(()=>model.close());
+  const runtime=createKnowledgeRuntime({store,model});
+  let searches=0;
+  const research=createKnowledgeResearch({store,model,inspect:runtime.inspect,
+    search:async()=>{searches++;return {sources:[]};}});
+  const signal=new AbortController().signal;
+  const records=['得给窗台的肉肉浇水。','另一条材料标记'];
+  assert.equal((await research.discover({records,signal})).state,'covered');
+  assert.deepEqual(seen,['筛选待查概念','AGY']);
+  assert.equal(searches,0);
+  assert.equal(audit.at(-1).ai_phase,'核对适用知识');
+  assert.equal(audit.at(-1).agy_model,'test-medium');
+
+  fail=true;
+  const failed=await research.discover({records,signal});
+  assert.equal(failed.state,'failed');
+  assert.match(failed.text,/AGY CLI/);
+  assert.deepEqual(seen.slice(2),['筛选待查概念','AGY']);
+  assert.equal(searches,0);
+  assert.equal(audit.at(-1).error,'AGY_CLI_FAILED');
+  assert.doesNotMatch(JSON.stringify(audit),/窗台|浇水|任务内容/);
+
+  await research.run({term:'肉肉',context:'窗台附近',manual:true,signal});
+  assert.deepEqual(seen.slice(4),['核对适用知识']);
+  assert.equal(searches,1);
+  const offline=createKnowledgeRuntime({store,model:withOnDevice(null,local)});
+  const result=await offline.inspect({text:'肉肉',context:{概念:'肉肉',场景:records[0]},scope:'active',learn:false,agyOnly:true});
+  assert.equal(result.state,'unavailable');
+  assert.deepEqual(seen.slice(4),['核对适用知识']);
+});
+
 test('主动疑问的已解回执跨重启复用，条目版本变化后重新核对',async t=>{
   const {profile,stores}=fixture(t),{store,path}=profile('origin');
   const card=store.saveCard({kind:'positive',body:positive});
@@ -721,4 +803,79 @@ test('真实入口合并近义疑问，重复纠正按原决定去重，工具�
   const pending=store.items({view:'pending'}).rows;
   assert.deepEqual(pending.map(row=>[row.kind,row.count]).sort(),[['negative',3],['positive',3]]);
   assert.equal(store.items({view:'negative'}).rows.length,0);
+});
+
+test('新闻自主查证只生成待确认草稿不发起私论追问，不挤占日常候选且满额后不再调用模型',async t=>{
+  const {store}=fixture(t).profile('news-tight');
+  let discoverCalls=0;
+  const research=createKnowledgeResearch({
+    store,
+    inspect:async()=>({state:'continue'}),
+    search:async()=>({sources:[meatSource]}),
+    model:{memory:async(_payload,_inst,_schema,_sig,meta)=>{
+      if(meta.stage==='筛选待查概念'){
+        discoverCalls++;
+        return {term:'肉肉',question:'新闻里的肉肉指什么？'};
+      }
+      return meat();
+    }}
+  });
+  const nags=[];
+  const nagStore={
+    nags:()=>nags,
+    saveNag(){},
+    syncNags:async()=>{},
+    pages:()=>[],
+    api:async()=>({records:[],complete:true}),
+    queueQuestion:n=>{nags.push(n);return true;},
+  };
+  const engine=createPersonalityNags({
+    store:nagStore,
+    idle:()=>true,
+    knowledge:{research,inspect:async()=>({state:'continue'})},
+    researchRecords:async news=>news?['科技 · 今日热点肉肉概念升温']:[],
+  });
+  t.after(()=>engine.close());
+  // 当存在日常候选（旧念叨遗留）时，先处理日常候选，不先跑新闻自主查证
+  nags.push({id:'nag-daily',source:'diary',source_id:'2026-12-25.1/1',title:'旧事项',status:'回合结束',
+    remaining:'这件事后续定了吗？',talk:[{who:'绯月',text:'之前聊过。'},{who:'你',text:'稍后看。'}]});
+  const first=await engine.poll(new AbortController().signal);
+  assert.equal(first.detail,'已新增 1 个待确认问题');
+  assert.equal(discoverCalls,0,'有日常候选时新闻不挤占');
+  // 清理日常待确认后再轮询：命中新闻自主查证，生成知识库待确认草稿但不入主动追问队列
+  nags.length=0;
+  const second=await engine.poll(new AbortController().signal);
+  assert.equal(second.detail,'已生成新闻查证草稿，请核对后确认。');
+  assert.equal(nags.length,0,'新闻查证不发起私论追问');
+  const drafts=store.items({view:'pending'}).rows;
+  assert.equal(drafts.length,1);
+  assert.equal(drafts[0].title,'多肉植物');
+  assert.equal(store.items({view:'positive'}).rows.length,0,'新闻自主查证等待用户确认后再生效');
+  // 当日新闻配额（1条）已满后，再次 discover 不再调用模型
+  const callsAfterFirst=discoverCalls;
+  assert.equal((await research.discover({records:['科技 · 另一条热点新闻'],news:true})).state,'skip');
+  assert.equal(discoverCalls,callsAfterFirst);
+});
+
+test('上一条为新闻来源时，跨日也不能连续使用新闻素材，须间隔非新闻查证',async t=>{
+  let at=Date.parse('2026-12-25T10:00:00+09:00'),discoverCalls=0;
+  const {store}=fixture(t).profile('no-consecutive-news',()=>at);
+  const research=createKnowledgeResearch({
+    store,now:()=>at,
+    inspect:async()=>({state:'continue'}),
+    search:async()=>({sources:[meatSource]}),
+    model:{memory:async(_payload,_inst,_schema,_sig,meta)=>{
+      if(meta.stage==='筛选待查概念'){discoverCalls++;return {term:'新闻新词',question:'新闻里的新词是什么？'};}
+      return meat();
+    }}
+  });
+  assert.equal((await research.run({term:'肉肉',news:true})).state,'pending');
+  // 跨到次日，即使当日新闻额度已重置，但上一条仍是新闻来源，必须跳过且不调用模型
+  at+=86400000;
+  assert.equal((await research.discover({records:['科技 · 次日新闻新词'],news:true})).state,'skip');
+  assert.equal(discoverCalls,0);
+  assert.equal((await research.run({term:'新闻新词',news:true})).state,'skip');
+  // 间隔一条非新闻来源查证后，恢复允许新闻来源
+  assert.equal((await research.run({term:'日常概念',news:false})).state,'saved');
+  assert.equal((await research.run({term:'新闻新词',news:true})).state,'pending');
 });
