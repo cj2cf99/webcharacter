@@ -1,5 +1,5 @@
 import {diaryPayload} from './diary-narration.mjs';
-import {requestBandao} from './ai-gateway.mjs';
+import {requestAgyFirst} from './ai-gateway.mjs';
 import {diaryThreadLimit} from '../agent/assistant/memory-refinement.mjs';
 import {questionText} from './pending-questions.mjs';
 
@@ -18,7 +18,7 @@ function unavailable(code){
 export async function writeDeepSeekDiary({day,records,mood='平静'},signal,{fetcher,key}={}){
   let result;
   try{
-    result=await requestBandao({
+    result=await requestAgyFirst({
       response_format:{type:'json_object'},
       messages:[{role:'system',content:instructions},{role:'user',content:JSON.stringify({...diaryPayload(day,records),情绪基础:mood})}]
     },{fetcher,key,signal,timeoutMs:5*60_000,purpose:'手记成稿'});

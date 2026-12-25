@@ -1,5 +1,5 @@
 import {publicQuery} from './conversation-routing.mjs';
-import {isBandaoConfigured,requestBandao,tryGeminiDecisions} from './ai-gateway.mjs';
+import {isAgyTextReady,isBandaoConfigured,requestAgyFirst,tryGeminiDecisions} from './ai-gateway.mjs';
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
@@ -90,8 +90,8 @@ export async function searchKnowledgeSources(query,signal){
   return {state:'answer',sources};
 }
 
-export async function analyzeKnowledgeSources(query,sources,signal,request=requestBandao){
-  if(!initiativeQuery(query)||(request===requestBandao&&!isBandaoConfigured())||!sources.length)return null;
+export async function analyzeKnowledgeSources(query,sources,signal,request=requestAgyFirst){
+  if(!initiativeQuery(query)||(request===requestAgyFirst&&!isAgyTextReady()&&!isBandaoConfigured())||!sources.length)return null;
   const instruction=[
     '只解释资料 1 支持的含义，根据同一含义的公开摘录给出约200字中文概述（含标点，最多240字），并挑选至多三条概述之外的实用信息。',
     '补充可包括用法、辨别方法、例子或注意事项。每条 quote 约15到60字，必须逐字摘自其 reference 指定的资料。证据不足时允许留空。',
@@ -184,7 +184,7 @@ export async function searchInitiative(query,signal,{mode,model},read=runReader)
 export async function askDeepSeek(query,signal,fetcher=fetch){
   if(!publicQuery(query)||/https?:|(?:我|我的)(?:的)?(?:日记|病历|账单|住址|电话|对话|记录)/u.test(query))return {state:'error',text:'请单独提供可以发给 DeepSeek 的公开问题。'};
   try{
-    const {content}=await requestBandao({max_tokens:600,
+    const {content}=await requestAgyFirst({max_tokens:600,
       messages:[{role:'user',content:query}]},{signal,fetcher,purpose:'公开问答'});
     return {state:'answer',text:'向 DeepSeek 提交的公开问题：'+query+'\n\n'+content};
   }catch(error){

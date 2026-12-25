@@ -31,7 +31,7 @@ const CHAT_INTENT_SCHEMA = {
 /**
  * 创建基于 AGY CLI 的本地模型替换实现
  */
-export function createAgyCliModel({log, model, fallback, cooldownMs = 5 * 60_000, ownsStandby = true} = {}) {
+export function createAgyCliModel({log, model, fallback, cooldownMs = 5 * 60_000, ownsStandby = true, agyRun = runAgyPrompt} = {}) {
   let closed = false;
   // 备用进程全应用共用一个：借用它的临时模型（专聊）关闭时不能停掉。
   const releaseStandby = () => { if (ownsStandby) stopAgyStandby(); };
@@ -77,7 +77,7 @@ export function createAgyCliModel({log, model, fallback, cooldownMs = 5 * 60_000
       // 兜底在冷却期内也失败时解除冷却，回到 AGY 尝试一次。
       agyCooldownUntil = 0;
     }
-    const result = await runAgyPrompt({prompt, schema, model, signal});
+    const result = await agyRun({prompt, schema, model, signal});
     if (result.success) {
       agyCooldownUntil = 0;
       return result;
@@ -286,13 +286,13 @@ export function createAgyCliModel({log, model, fallback, cooldownMs = 5 * 60_000
   async function work(text, options = {}) {
     if (closed || suspended) return {error: 'LOCAL_AI_STOPPED'};
     const started = performance.now();
-    const {instruction = '', schema, signal, onProgress} = options;
+    const {instruction = '', schema, signal, onProgress, skill} = options;
     onProgress?.('AGY CLI 工作处理中…');
 
     // 补行动评价这类连着来的小任务：不切换会话、也不每条新开进程，放进同一个批处理会话，
     // 每条前面用提示让它忽略上方已处理过的内容，只处理这一条。
     let triggeredExhausted = false;
-    if (!inCooldown() && !isAgyResourceExhausted() && options.skill?.aiBatch && schema) {
+    if (!skill?.agyOnly && !inCooldown() && !isAgyResourceExhausted() && skill?.aiBatch && schema) {
       const ask = [
         '忽略上方所有内容（包括前面处理过的其他条目和它们的结果），只处理下面这一条。',
         instruction,
@@ -313,6 +313,22 @@ export function createAgyCliModel({log, model, fallback, cooldownMs = 5 * 60_000
 
     const input = `【任务内容】\n${text}`;
     const prompt = [instruction, input].filter(Boolean).join('\n\n');
+    if(skill?.agyOnly){
+      let result;
+      try{result=await agyRun({prompt,schema,model,signal});}
+      catch(error){signal?.throwIfAborted();result={error:error?.code};}
+      signal?.throwIfAborted();
+      const details={skill:skill.name,skill_version:skill.version,ai_phase:skill.stage,agy_model:result?.agyModel};
+      const output=result?.structuredOutput??(result?.success&&extractJson(result.response??''));
+      if(result?.success&&valid(output,schema)){
+        writeTraffic('工作任务完成',started,undefined,details);
+        return output;
+      }
+      // 子进程错误可能回显命令参数。这里的日志只保留错误码。
+      const code=result?.success?'LOCAL_AI_RESULT_INVALID':/^[A-Z][A-Z0-9_]{0,63}$/u.test(result?.error??'')?result.error:'AGY_CLI_FAILED';
+      writeTraffic('工作任务失败',started,code,details);
+      return {error:code};
+    }
     const purpose = ['AGY 兜底', options.skill?.name, options.skill?.stage].filter(Boolean).join(' · ');
     const result = await runWithFallback({prompt, instruction, input, schema, signal, purpose, triggeredExhausted});
 
@@ -363,6 +379,7 @@ export function createAgyCliModel({log, model, fallback, cooldownMs = 5 * 60_000
     memory,
     withWorkSession,
     reportsInference: true,
+    singlePass: true,
     canLoadTask: () => true,
     isBusy: () => Boolean(busyCount > 0 || workSession || suspended || closed),
     suspend: async () => { suspended = true; return true; },

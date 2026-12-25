@@ -110,9 +110,12 @@ export function createPrivateModel({utilityProcess,modelPath,log,useAgy=true,agy
 }
 
 // ───────── 路由策略 ─────────
-// 判断、复核留本机；私密任务留本机；其余交云端。云端未配置时一律本机。
+// AGY CLI 可用且未熔断时优先走 AGY 主通道（自带失败兜底半岛）；
+// AGY 不可用或熔断时：判断、复核与私密任务留本机，其余交半岛云端。
 export const localKinds=['judgment','review'];
+export const isAgyTextReady=()=>isAgyInstalled()&&!isAgyResourceExhausted();
 export function routesToCloud({kind,private:isPrivate=false,short=false}={}){
+  if(isAgyTextReady())return false;
   return !isPrivate&&!short&&!localKinds.includes(kind)&&isBandaoConfigured();
 }
 
@@ -320,6 +323,58 @@ function logCloudFallback({log=cloudFallbackLog,purpose='模型调用',primaryEr
     ...(cooldown?{cooldown:true}:{}),
     ...(error?{error}:{})
   });
+}
+
+// 优先走本机 AGY CLI，失败、超时或额度熔断时自动兜底半岛（不再反向回跳 AGY）。
+// 调用方显式注入测试 fetcher/key 或替换全局 fetch（且未注入 agyRun/agyReady）时保留既有半岛单测路径。
+export async function requestAgyFirst(payload,options={}){
+  const {
+    signal,timeoutMs=60_000,fetcher=fetch,agyRun=runAgyPrompt,agyReady=isAgyTextReady,
+    purpose='模型调用',fallbackLog=cloudFallbackLog
+  }=options;
+  signal?.throwIfAborted();
+  const jsonMode=payload?.response_format?.type==='json_object';
+  const customAgy=options.agyRun!==undefined||options.agyReady!==undefined;
+  const useAgy=(customAgy||options.key===undefined&&fetcher===nativeFetch&&globalThis.fetch===nativeFetch)&&agyReady();
+  let agyError;
+  if(useAgy){
+    const rawPrompt=messagesToAgyPrompt(payload?.messages,jsonMode);
+    const hasSystem=Array.isArray(payload?.messages)&&payload.messages.some(m=>m?.role==='system');
+    const agyPrompt=rawPrompt&&!jsonMode&&!hasSystem?'直接简明回答，不要执行本机操作或访问本机文件。\n\n'+rawPrompt:rawPrompt;
+    if(agyPrompt){
+      try{
+        const limitMs=capTimeoutMs(timeoutMs);
+        const deadline=AbortSignal.timeout(limitMs);
+        const active=signal?AbortSignal.any([signal,deadline]):deadline;
+        const agyRes=await agyRun({prompt:agyPrompt,signal:active,timeoutMs:limitMs});
+        signal?.throwIfAborted?.();
+        if(agyRes?.success){
+          if(jsonMode){
+            const parsed=parseJsonObject(agyRes.response);
+            if(parsed)return {content:JSON.stringify(parsed),finishReason:'stop'};
+            agyError=Object.assign(Error('AGY 返回 JSON 格式无效'),{code:'AGY_RESULT_INVALID'});
+          }else{
+            const text=String(agyRes.response??'').trim();
+            if(text)return {content:text,finishReason:'stop'};
+            agyError=Object.assign(Error('AGY 返回空文本'),{code:'AGY_RESULT_INVALID'});
+          }
+        }else{
+          agyError=Object.assign(Error(agyRes?.error||'AGY_CLI_FAILED'),{code:agyRes?.error||'AGY_CLI_FAILED'});
+        }
+      }catch(error){
+        signal?.throwIfAborted?.();
+        agyError=error;
+      }
+    }
+  }
+  try{
+    const res=await requestBandao(payload,{...options,...(useAgy?{fallback:false,allowAgyFallback:false}:{})});
+    if(agyError)logCloudFallback({log:fallbackLog,purpose,primaryError:agyError,fallback:'半岛',outcome:'ok'});
+    return res;
+  }catch(error){
+    if(agyError)logCloudFallback({log:fallbackLog,purpose,primaryError:agyError,fallback:'半岛',outcome:'failed',error:error?.code||error?.message});
+    throw error;
+  }
 }
 
 // 半岛文字统一入口：半岛失败时先兜底 Gemini，再兜底 AGY CLI；单条兜底超时自动停止并跳过，全部失败保留半岛原始错误码。

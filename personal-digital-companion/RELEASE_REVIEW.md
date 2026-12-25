@@ -44,6 +44,54 @@
 
 ---
 
+## 2026-12-25 绯月文字与公开问答入口统一改为 AGY CLI 优先、半岛兜底
+
+状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：排查仍跳过 AGY CLI 直接访问半岛/DeepSeek 的功能，除 AGY 无法满足（或需异构复核补写）的部分保留现有逻辑外，其余（含显式「问 DeepSeek：公开问题」）均改为优先走 AGY CLI，失败或额度熔断时再兜底半岛。
+- **核心变更（4 轮自审通过，报告见 [AGY_FIRST_ROUTING_SELF_REVIEW_2026-12-25.md](docs/reviews/AGY_FIRST_ROUTING_SELF_REVIEW_2026-12-25.md)）**：
+  - `desktop/ai-gateway.mjs`：新增 `isAgyTextReady()` 与 `requestAgyFirst()`（优先走 AGY CLI，支持文本/JSON 校验、无 system 纯文本安全防工具提示、失败/无效自动兜底半岛并记录回退日志）；更新 `routesToCloud()` 在 AGY 可用时返回 `false`，使通用 `model.memory` 与 `interaction-work` 优先走 AGY 主通道。
+  - `desktop/agy-local-model.mjs` + `desktop/ai-workflow-model.mjs`：为 AGY 主模型标记 `singlePass: true`，避免 `aiReview` 任务误走本机 4B 多轮 `draft → check → finalize` 流程。
+  - `desktop/interaction-work.mjs`：AGY 通道非私密任务在 AGY + 半岛兜底全失败时仍允许退回服务器候补，同时保持纯本机 4B 与私密任务不外发。
+  - `desktop/diary-deepseek.mjs`、`desktop/public-search.mjs`（`analyzeKnowledgeSources` + `askDeepSeek`）、`desktop/transcription-deepseek.mjs`：统一改为 `requestAgyFirst`。
+  - **保留走半岛（2 处异构补写）**：对话线复核被拒补写（`conversation-thread-replies.mjs`）与新闻摘要校验失败补写（`news-editor.mjs`）。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，提交 `acb88a5`；纯代码发布，无数据库结构或业务数据变更，按规则跳过数据库备份；候选严格基于正式版当前文件仅打入本次补丁。
+- **涉及文件（7 个 `desktop/*.mjs`）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/ai-gateway.mjs` | `529439CBE6DD4061` | `76CB333CF208FEE1` |
+| `desktop/agy-local-model.mjs` | `96A7A66FE0AB9C1E` | `2F47889509260783` |
+| `desktop/ai-workflow-model.mjs` | `A8BBEBCF1EB2C5DA` | `723DD54AC548F8FE` |
+| `desktop/interaction-work.mjs` | `426FC038E6E56639` | `6C7EB0C29D6DF2B8` |
+| `desktop/diary-deepseek.mjs` | `8C0DF99204E982C8` | `62F4A46A88B54387` |
+| `desktop/public-search.mjs` | `00F20536B01C67E0` | `651837652695BAE8` |
+| `desktop/transcription-deepseek.mjs` | `4F279DA513F70393` | `1E512DA631A25A5E` |
+
+- **回退方案**：安装前 7 个原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-agy-first-routing-20261225\install-backup\desktop\`。若异常，退出新实例、等待 5 秒后按备份反向覆盖恢复并重启即可。
+
+### 实测验证与未完成验证
+
+- 7 个候选文件 `node --check` 全部通过（退出码 0）。
+- 4 轮自审通过，9 套核心单测（`ai-gateway-guard`、`cloud-lane`、`diary-narration`、`direct-local`、`unified-conversation`、`conversation-threads`、`knowledge-library`、`local-first-interaction`、`registration-flow`）**110/110 通过**，`bandao-cooldown` 业务逻辑全通。
+- 实机重启后通过真实 AGY CLI 执行各通道任务留待重启后观察。
+
+### 实装与花园登记回执
+
+- **实装完成（2026-12-25 23:56:07 JST）**：7 个 `desktop/*.mjs` 已备份至 `G:\selftool\WebCharacter\work\feiyue-agy-first-routing-20261225\install-backup\desktop\`，替换并核对 SHA-256 与 `node --check` 通过。
+- **常驻启动验收**：旧进程（PID `27808`）退出并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 并通过桌面 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk`；独立命令复测新主进程 **PID `25548`**（启动时间 `2026-12-25 23:56:07 JST`）持续存活，`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`（REST v9）。
+- **花园登记已入队待回执**：核对线上基线修订 `282`，将 `registration.json` 与 `step-001.sql` 提交至 `G:\cloudflare\myapp`（本地提交 `7f2c1430fc44f3aa1f5cced38241355b1c7a5840`，未 push 主站），并于 `2026-12-26 00:04:09 JST` 向绯月 `POST /v1/batches` 入队成功（`HTTP 202`）：
+  - 批次编号：`feiyue-agy-first-routing-20261225`
+  - 确认摘要：`7f1dfbf5d8983008bbbb8c86b97ad40f7690c19eaf78050359f261945033e299`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#158` 与明细 `#264`，版本 `36.7 → 36.8`；队列状态 `state = queued`、`position = 1`、`used = 1/20`。
+
+---
+
 ## 2026-12-25 绯月手记润色避让未同步草稿与遗留草稿防阻塞修复
 
 状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

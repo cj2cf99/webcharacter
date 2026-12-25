@@ -8,7 +8,10 @@ const verdictSchema={type:'object',properties:{answer:{enum:['是','否']}},requ
 function setup(t,reply){
   const calls=[],local=[];
   const key=process.env.bandao_api_key,geminiKey=process.env.gemini_aoxing_API_KEY,realFetch=globalThis.fetch;
+  const agyPath=process.env.FEIYUE_AGY_PATH,agyWsl=process.env.FEIYUE_AGY_WSL_DISTRO;
   process.env.bandao_api_key='fixture-key';
+  process.env.FEIYUE_AGY_WSL_DISTRO='off';
+  process.env.FEIYUE_AGY_PATH='__missing_agy_for_cloud_lane_test__';
   delete process.env.gemini_aoxing_API_KEY;
   globalThis.fetch=async(url,options)=>{
     calls.push({url,headers:options.headers,body:JSON.parse(options.body)});
@@ -18,6 +21,8 @@ function setup(t,reply){
     globalThis.fetch=realFetch;
     if(key===undefined)delete process.env.bandao_api_key;else process.env.bandao_api_key=key;
     if(geminiKey===undefined)delete process.env.gemini_aoxing_API_KEY;else process.env.gemini_aoxing_API_KEY=geminiKey;
+    if(agyPath===undefined)delete process.env.FEIYUE_AGY_PATH;else process.env.FEIYUE_AGY_PATH=agyPath;
+    if(agyWsl===undefined)delete process.env.FEIYUE_AGY_WSL_DISTRO;else process.env.FEIYUE_AGY_WSL_DISTRO=agyWsl;
   });
   const ai=createAiWorkflowModel({file:':memory:',model:{memory:async value=>{local.push(value);return {answer:'是'};},close:async()=>{}}});
   t.after(()=>ai.close());
@@ -167,7 +172,14 @@ test('公用识图模块优先走本机 AGY CLI 并自动清理临时图片，�
 test('路由策略集中在 ai-gateway：判断、复核、私密、短评留本机，其余在配置半岛后走云端',async t=>{
   const {routesToCloud}=await import('../../desktop/ai-gateway.mjs');
   const key=process.env.bandao_api_key;
-  t.after(()=>{if(key===undefined)delete process.env.bandao_api_key;else process.env.bandao_api_key=key;});
+  const agyPath=process.env.FEIYUE_AGY_PATH,agyWsl=process.env.FEIYUE_AGY_WSL_DISTRO;
+  process.env.FEIYUE_AGY_WSL_DISTRO='off';
+  process.env.FEIYUE_AGY_PATH='__missing_agy_for_cloud_lane_test__';
+  t.after(()=>{
+    if(key===undefined)delete process.env.bandao_api_key;else process.env.bandao_api_key=key;
+    if(agyPath===undefined)delete process.env.FEIYUE_AGY_PATH;else process.env.FEIYUE_AGY_PATH=agyPath;
+    if(agyWsl===undefined)delete process.env.FEIYUE_AGY_WSL_DISTRO;else process.env.FEIYUE_AGY_WSL_DISTRO=agyWsl;
+  });
   delete process.env.bandao_api_key;
   assert.equal(routesToCloud({kind:'task'}),false);
   process.env.bandao_api_key='fixture-key';
@@ -176,6 +188,10 @@ test('路由策略集中在 ai-gateway：判断、复核、私密、短评留本
   for(const kind of ['judgment','review'])assert.equal(routesToCloud({kind}),false);
   assert.equal(routesToCloud({kind:'task',private:true}),false);
   assert.equal(routesToCloud({kind:'task',short:true}),false);
+  // AGY CLI 可用时不再绕过 AGY 直走半岛
+  process.env.FEIYUE_AGY_PATH=import.meta.filename;
+  assert.equal(routesToCloud({kind:'task'}),false);
+  assert.equal(routesToCloud({kind:'draft'}),false);
 });
 
 test('半岛返回正文而不是 JSON 时带提醒重试一次，仍不合格才报错',async t=>{
@@ -195,4 +211,53 @@ test('半岛返回正文而不是 JSON 时带提醒重试一次，仍不合格�
   bodies.length=0;replies=['正文一','正文二'];
   await assert.rejects(askBandaoJson({instruction:'回答',schema,input:'x',fallback:false}),{code:'DEEPSEEK_RESULT_INVALID',output:'正文二'});
   assert.equal(bodies.length,2);
+});
+
+test('requestAgyFirst 优先走 AGY CLI（文本与 JSON），失败或输出无效时自动兜底半岛',async t=>{
+  const {requestAgyFirst}=await import('../../desktop/ai-gateway.mjs');
+  const key=process.env.bandao_api_key;
+  process.env.bandao_api_key='fixture-key';
+  t.after(()=>{if(key===undefined)delete process.env.bandao_api_key;else process.env.bandao_api_key=key;});
+
+  let bandaoCalls=0;
+  const fetcher=async()=>{bandaoCalls++;return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({ok:true})}}]});};
+
+  // 1. AGY 成功返回文本：不访问半岛
+  const textRes=await requestAgyFirst({messages:[{role:'user',content:'公开问题'}]},{
+    fetcher,
+    agyReady:()=>true,
+    agyRun:async()=>({success:true,response:'AGY 回答'})
+  });
+  assert.deepEqual(textRes,{content:'AGY 回答',finishReason:'stop'});
+  assert.equal(bandaoCalls,0);
+
+  // 2. AGY 成功返回 JSON：不访问半岛
+  const jsonRes=await requestAgyFirst({response_format:{type:'json_object'},messages:[{role:'user',content:'生成 JSON'}]},{
+    fetcher,
+    agyReady:()=>true,
+    agyRun:async()=>({success:true,response:'```json\n{"from":"agy"}\n```'})
+  });
+  assert.deepEqual(jsonRes,{content:'{"from":"agy"}',finishReason:'stop'});
+  assert.equal(bandaoCalls,0);
+
+  // 3. AGY 返回非 JSON 或失败：自动兜底半岛并记录回退日志
+  const logs=[];
+  const fbRes=await requestAgyFirst({response_format:{type:'json_object'},messages:[{role:'user',content:'生成 JSON'}]},{
+    fetcher,
+    agyReady:()=>true,
+    agyRun:async()=>({success:true,response:'不是合法JSON'}),
+    fallbackLog:entry=>logs.push(entry)
+  });
+  assert.deepEqual(fbRes,{content:'{"ok":true}',finishReason:'stop'});
+  assert.equal(bandaoCalls,1);
+  assert.equal(logs.length,1);
+  assert.equal(logs[0].fallback,'半岛');
+  assert.equal(logs[0].result,'已兜底恢复');
+
+  // 4. singlePass 主模型（AGY CLI）单次完成 aiReview 任务，不走本机 4B 的 draft->check 多轮起草
+  let calls=0;
+  const agyWorkflow=createAiWorkflowModel({file:':memory:',model:{singlePass:true,memory:async()=>{calls++;return {text:'AGY 单次完成'};},close:async()=>{}}});
+  t.after(()=>agyWorkflow.close());
+  assert.deepEqual(await agyWorkflow.memory('材料','写一段',textSchema,AbortSignal.timeout(5000),{name:'news-summary',aiReview:true,aiStrictReview:true}),{text:'AGY 单次完成'});
+  assert.equal(calls,1);
 });

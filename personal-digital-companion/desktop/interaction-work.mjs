@@ -54,7 +54,7 @@ export function createInteractionWork({model,log}={}){
       if(!result.retry)break;
       feedback=result.feedback??'上一轮结果无效，原因 '+result.error+'。请核对格式和必需字段。';
     }
-    if(!local&&!localOnly&&cloud){
+    if((!local||model?.singlePass)&&!localOnly&&cloud){
       const fallback=await step('服务器候补',true,()=>cloud(signal));
       if(fallback.value!==undefined)return fallback.value;
       error=fallback.error??error;

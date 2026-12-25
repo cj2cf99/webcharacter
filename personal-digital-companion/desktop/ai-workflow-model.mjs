@@ -291,7 +291,7 @@ export function createAiWorkflowModel({model,assistant,file,log,safeStorage,onBu
       if(decided&&valid(decided,schema))return decided;
     }
     input.cloud=!backfill&&!aiLocalOnly&&!skill.onDevice&&!skill.agyOnly&&routesToCloud({kind,private:aiPrivate,short:aiReview&&shortRating(input)});
-    if(aiReview&&kind!=='judgment'&&!input.cloud&&!backfill)input.phase='draft';
+    if(aiReview&&kind!=='judgment'&&!input.cloud&&!backfill&&!model?.singlePass)input.phase='draft';
     if(input.phase==='simple')input.skill={...skill,aiKind:kind,...(backfill?{aiSingleAttempt:true,aiBatch:true}:{})};
     if(aiPrivate){
       while(true){

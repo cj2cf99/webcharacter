@@ -29,13 +29,21 @@ test('本机路径只生成一次，不复审；失败直接报未取得结果',
 
 test('文字单次交给半岛；半岛失败才退回服务器候补，私密资料不外发',async t=>{
   const key=process.env.bandao_api_key,realFetch=globalThis.fetch,seen=[];
+  const agyPath=process.env.FEIYUE_AGY_PATH,agyWsl=process.env.FEIYUE_AGY_WSL_DISTRO;
   process.env.bandao_api_key='fixture-key';
+  process.env.FEIYUE_AGY_WSL_DISTRO='off';
+  process.env.FEIYUE_AGY_PATH='__missing_agy_for_interaction_test__';
   let mode='ok';
   globalThis.fetch=async(url,options)=>{
     seen.push(JSON.parse(options.body));
     return mode==='ok'?Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({reply:'云端答复'})}}]}):new Response(null,{status:500});
   };
-  t.after(()=>{globalThis.fetch=realFetch;if(key===undefined)delete process.env.bandao_api_key;else process.env.bandao_api_key=key;});
+  t.after(()=>{
+    globalThis.fetch=realFetch;
+    if(key===undefined)delete process.env.bandao_api_key;else process.env.bandao_api_key=key;
+    if(agyPath===undefined)delete process.env.FEIYUE_AGY_PATH;else process.env.FEIYUE_AGY_PATH=agyPath;
+    if(agyWsl===undefined)delete process.env.FEIYUE_AGY_WSL_DISTRO;else process.env.FEIYUE_AGY_WSL_DISTRO=agyWsl;
+  });
   const work=createInteractionWork({model:{work:()=>assert.fail('有半岛时不占本机')}});
   assert.equal(await work(config),'云端答复');
   assert.equal(seen.length,1);assert.equal(seen[0].model,'deepseek-v4.1-flash');assert.equal(seen[0].reasoning_effort,'low');
