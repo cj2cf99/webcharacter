@@ -423,3 +423,42 @@ test('旧版无 rule_version 延后表迁移后按列名正确写入、让位及
   advance(24*3600_000+1);failId='';
   assert.match(await runner.run(signal),/已重写日记 2026-11-21\.1/);
 });
+
+test('当天尚有未同步手记草稿时跳过润色，且已润色改写的遗留草稿回读放行不阻塞后续同步',async t=>{
+  const {api,request,now}=fixture(t,'2026-11-22T03:00:00.000Z');
+  const firstBody='接 2026-11-22 的悬念（第 1 篇 · 1）：结果如何？\n2026年11月22日，你答“好了”。';
+  const nextBody='第二天正常新日记正文。';
+  await api('diaries',batch);
+  await api('diaries',{day,batch:'draft-1',body:firstBody,summary:'补答',mood:'平静',tags:['安装'],weather:'晴',threads:[]});
+  const profile=mkdtempSync(join(tmpdir(),'feiyue-refine-draft-'));
+  const diary=createPersonalityDiary({profile,now,weather:()=>[],memory:{read:()=>[],readTasks:()=>[]},
+    model:{memory:()=>assert.fail('已有草稿无需重新生成')},
+    request:(url,options)=>request(url.slice('/api/memory/'.length),options.body&&JSON.parse(options.body))});
+  const db=new DatabaseSync(join(profile,'personality-memory.sqlite'));
+  t.after(()=>{db.close();diary.close();rmSync(profile,{recursive:true,force:true});});
+  const draftPacket={batch:{day,batch:'draft-1',body:firstBody,summary:'补答',mood:'平静',tags:['安装'],weather:'晴',threads:[]},resolve:{page:`${day}.1`,no:1}};
+  db.prepare('INSERT INTO drafts VALUES(?,?,?)').run('draft-1',day,JSON.stringify(draftPacket));
+  db.prepare('INSERT INTO drafts VALUES(?,?,?)').run('draft-2','2026-11-23',JSON.stringify({
+    batch:{day:'2026-11-23',batch:'draft-2',body:nextBody,summary:'次日',mood:'平静',tags:['次日'],weather:'晴',threads:[]}
+  }));
+  const runner=createMemoryRefinement({db,api,now,clean:s=>s.trim(),loadSkill:fakeSkill('2.0'),
+    model:{async memory(_text,_inst,_schema,_sig,skill){
+      if(skill.stage==='diagnose')return {needsRewrite:'yes',issues:['精简冗长对话'],plan:'重写'};
+      if(skill.stage==='rewriteDiary')return {body:'老公确认装好了。',summary:'老公完成安装',tags:['安装'],threads:[{no:1,text:'结果如何？',resolved:false,asked:false}],note:'整篇精简'};
+      return {decision:'accept',reason:''};
+    }}
+  });
+  // 当天存在未同步草稿时，润色应跳过该日
+  assert.equal(await runner.run(signal),'本轮没有符合条件的重写');
+  // 模拟历史已发生的润色（把云端正文改写掉并留下 memory_refinements 记录），再恢复该旧草稿触发 flush
+  db.prepare('DELETE FROM drafts WHERE id=?').run('draft-1');
+  assert.match(await runner.run(signal),/已重写日记 2026-11-22\.1/);
+  db.prepare('INSERT INTO drafts VALUES(?,?,?)').run('draft-1',day,JSON.stringify(draftPacket));
+  // 补行动评价入口会先 flush：应识别 draft-1 已被润色覆盖并放行（同时解决悬念 1），再把 draft-2 同步上云
+  await diary.run('review',signal);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM drafts').get().n,0);
+  const refinedPage=await api(recordPath);
+  assert.equal(refinedPage.threads.find(thread=>thread.no===1).resolved,true);
+  const nextPage=await api('diaries/2026-11-23.1');
+  assert.equal(nextPage.body,nextBody);
+});
