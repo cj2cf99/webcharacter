@@ -198,6 +198,11 @@ export function createMemoryRefinement({db,api,model,evidence,clean,cache,readTa
     writeChecked.run(kind,id,JSON.stringify({v:refinementRuleVersion,sv:skillVersion,rev:revision,fp}));
   }
 
+  function hasPendingDiaryDraft(day){
+    if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drafts'").get())return false;
+    return Boolean(db.prepare('SELECT 1 FROM drafts WHERE day=? LIMIT 1').get(day));
+  }
+
   function recordDeferred(job){
     const prior=readDeferred.get(job.kind,job.id);
     const same=prior&&prior.revision===job.baseRevision&&prior.rule_version===refinementRuleVersion&&prior.skill_version===job.skill.version;
@@ -260,6 +265,7 @@ export function createMemoryRefinement({db,api,model,evidence,clean,cache,readTa
     signal.throwIfAborted();
     const normalCandidates=[],deferredCandidates=[];
     for(const candidate of ordered){
+      if(candidate.kind==='diaries'&&hasPendingDiaryDraft(candidate.day))continue;
       const saved=checkedMeta(candidate.kind,candidate.id);
       if(saved&&saved.v===refinementRuleVersion&&saved.sv===skill.version&&saved.rev===candidate.revision)continue;
       const deferred=readDeferred.get(candidate.kind,candidate.id);

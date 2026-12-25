@@ -767,6 +767,17 @@ export function createPersonalityDiary({profile,memory,topics,model,request,weat
     }
     return deferred;
   }
+  function refinedAway(pageId,body){
+    if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_refinements'").get())return false;
+    const needle='\n\n'+body+'\n\n';
+    for(const row of rows('SELECT data FROM memory_refinements WHERE active=0')){
+      try{
+        const record=JSON.parse(row.data);
+        if(record.kind==='diaries'&&record.id===pageId&&('\n\n'+(record.previous?.body??'')+'\n\n').includes(needle))return true;
+      }catch{}
+    }
+    return false;
+  }
   async function flush(signal,progress){
     const drafts=rows('SELECT * FROM drafts ORDER BY rowid');
     let confirmed=0;
@@ -798,14 +809,20 @@ export function createPersonalityDiary({profile,memory,topics,model,request,weat
       if(p.day!==batch.day||p.part!==receipt.part||!Number.isSafeInteger(p.revision)||p.revision<1||typeof p.body!=='string'||!p.body.trim())
         throw Error('未能读回对应手记，草稿保留。');
       const found=('\n\n'+p.body+'\n\n').includes('\n\n'+batch.body+'\n\n');
+      const superseded=!found&&batch.batch!=='empty-'+batch.day&&refinedAway(p.day+'.'+p.part,batch.body);
       // 有内容的当天可能已经由另一轮写入；空日记只承担占位，不计为新增事实。
-      if(!found&&batch.batch!=='empty-'+batch.day)throw Error('云端正文未找到本段手记，草稿保留。');
+      if(!found&&!superseded&&batch.batch!=='empty-'+batch.day)throw Error('云端正文未找到本段手记，草稿保留。');
       await originals.verify(plan,p.automaticTxt,signal);
       if(resolve){
-        await api('diaries/'+resolve.page+'/threads/'+resolve.no,{field:'resolved'},signal);
-        const updated=await api('diaries/'+resolve.page,undefined,signal);
-        if(resolve.page===p.day+'.'+p.part)p=updated;
-        else cachePage(updated);
+        const target=resolve.page===p.day+'.'+p.part?p:await api('diaries/'+resolve.page,undefined,signal);
+        if(target.threads?.some(t=>t.no===resolve.no&&!t.resolved)){
+          await api('diaries/'+resolve.page+'/threads/'+resolve.no,{field:'resolved'},signal);
+          const updated=await api('diaries/'+resolve.page,undefined,signal);
+          if(resolve.page===p.day+'.'+p.part)p=updated;
+          else cachePage(updated);
+        }else if(resolve.page!==p.day+'.'+p.part){
+          cachePage(target);
+        }
       }
       transaction(()=>{
         cachePage(p);

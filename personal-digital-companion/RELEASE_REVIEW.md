@@ -1,3 +1,44 @@
+## 2026-12-25 绯月手记润色避让未同步草稿与遗留草稿防阻塞修复
+
+状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **问题根因**：正式版 `personality-memory.sqlite` 中 `2026-12-02` 的旧补答草稿已写入云端但本地未清队，随后 `2026-12-02.1` 被「手记润色」改写（`rev 6 → 7`），导致此后每次「补行动评价 / 写日记」调用 `flush()` 回读云端正文都触发 `云端正文未找到本段手记，草稿保留。`（记为「查询失败」），并阻塞后续 28 条草稿同步。
+- **数据修复**：已备份卡死的 `2026-12-02` 旧草稿记录并从正式版 `drafts` 表移除，队列恢复从 `2026-12-03` 起继续同步。
+- **代码防复发变更**：
+  - `desktop/memory-refinement.mjs`：新增 `hasPendingDiaryDraft(day)`，润色选篇时跳过本地 `drafts` 仍有未同步草稿的日期。
+  - `desktop/personality-diary.mjs`：`flush()` 回读云端正文未命中原段时，新增 `refinedAway(pageId, body)` 核对本地 `memory_refinements`（`active=0`）历史 `previous.body`，确证该草稿曾写入该篇且被润色改写时放行清理，并在 `resolve` 前核对目标悬念仍存在且未解决，避免已被润色删除的悬念触发 404 卡死队列。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，提交 `d5fb446`；候选严格基于正式版当前文件仅打入本次防复发补丁，未混入工作区其他未发布改动。
+- **涉及文件（2 个 `desktop/*.mjs`）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 候选 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/memory-refinement.mjs` | `1913BB0D5502DF94` | `448D0B5824C398C3` |
+| `desktop/personality-diary.mjs` | `57A3D4865A19D94A` | `20613A3D39341BFB` |
+
+- **回退方案**：安装前原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-draft-refine-guard-20261225\install-backup\desktop\`。若异常，退出新实例、等待 5 秒后按备份反向覆盖并重新启动即可。
+
+### 实测验证与未完成验证
+
+- `node --check` 校验两个候选文件均通过（退出码 0）。
+- `node --test --test-force-exit --test-timeout=10000 --test-name-pattern="已入册的旧手记草稿重传后按悬念编号收尾|当天尚有未同步手记草稿时跳过润色" agent/tests/memory-refinement.test.mjs`：**2/2 通过**。
+- 实机重启后后续 28 条积压草稿的同步结果留待重启后观察。
+
+### 实装与花园登记回执
+
+- **实装完成（2026-12-25 23:30:37 JST）**：`desktop/memory-refinement.mjs`（`1913BB0D5502DF94` → `448D0B5824C398C3`）与 `desktop/personality-diary.mjs`（`57A3D4865A19D94A` → `20613A3D39341BFB`）已备份至 `G:\selftool\WebCharacter\work\feiyue-draft-refine-guard-20261225\install-backup\desktop\`，替换并核对 SHA-256 与 `node --check` 通过。
+- **常驻启动验收**：旧进程（PID `12964`）退出并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 并通过桌面 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk`；独立命令复测新主进程 **PID `29420`**（启动时间 `2026-12-25 23:30:37 JST`）持续存活，`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`（REST v9）。
+- **花园登记已入队待回执**：核对线上基线修订 `279`，将 `registration.json` 与 `step-001.sql` 提交至 `G:\cloudflare\myapp`（本地提交 `0ba445dabdeec7974fa1c23298fb0f99d33e66c5`，未 push 主站），并于 `2026-12-25 23:40:49 JST` 向绯月 `POST /v1/batches` 入队成功（`HTTP 202`）：
+  - 批次编号：`feiyue-draft-refine-guard-20261225`
+  - 确认摘要：`01ac70ae6ae452bc39fbbfaa716dd8eaa0fd4ffdf6566a3db1bd1a038bff7bb6`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#155` 与明细 `#261`，版本 `36.5 → 36.6`；队列状态 `state = queued`、`position = 1`、`used = 1/20`。
+
+---
+
 ## 2026-12-19 绯月暂时用 AGY CLI 代替本机 4B AI 访问
 
 状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
