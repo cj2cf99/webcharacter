@@ -20,6 +20,7 @@ const supported=(sources,index)=>Number.isInteger(index)&&index>0&&Boolean(sourc
 
 export function createKnowledgeResearch({store,model,inspect,search=searchKnowledgeSources,analyzePublic,deepThink=runAgyDeepThink,notify=()=>{},onActivity=()=>{},now=Date.now}){
   let active=null;
+  const pendingQueue=[];
   const local=(input,instruction,schema,signal,stage,priority=3)=>model?.memory?.(JSON.stringify(input),instruction,schema,signal,{
     name:'knowledge-research',version:'1',stage,aiPrivate:true,onDevice:true,aiPriority:priority,maxTokens:600});
   function notifyCard(card,curiosity){
@@ -121,13 +122,20 @@ export function createKnowledgeResearch({store,model,inspect,search=searchKnowle
     const supplement=combineSupplements(card.body.supplement,extra);
     return store.saveCard({...card,body:{...card.body,supplement}});
   }
-  async function run(args){
-    if(active)return {state:'busy',text:'绯月正在查证，请稍后再试。'};
-    const trace={at:now(),state:'running',stage:'查本机知识',queries:[],
-      ...(args.draftId?{activeDraftId:args.draftId}:{}),
-      ...(args.id?{activeCardId:args.id}:{}),
-      origin:args.force?'重新整理':args.manual?'指定查询':args.news?'新闻':'自主查证'};
+  function previewTerm(args){
+    const draft=args.draftId?store.detail(args.draftId,true):null;
+    const fixed=args.id?store.card(args.id):draft?.current;
+    return clean(args.term||fixed?.body.title||draft?.body.title,160);
+  }
+  function sameQueued(trace,args,term){
+    if(args.draftId&&trace.activeDraftId===args.draftId)return true;
+    if(args.id&&trace.activeCardId===args.id)return true;
+    return Boolean(term&&trace.term&&key(trace.term)===key(term));
+  }
+  async function executeItem(args,trace){
     const tracking={trace};
+    trace.state='running';
+    trace.stage='查本机知识';
     active=tracking;
     try{
       const result=await investigate(args,tracking);
@@ -146,8 +154,42 @@ export function createKnowledgeResearch({store,model,inspect,search=searchKnowle
         trace.completedAt=now();
         try{store.finishResearchActivity(tracking.receipt,trace);}catch{/* 查证回执故障不覆盖原操作结果。 */}
       }
-      if(trace.term)onActivity();
+      if(trace.term||pendingQueue.length)onActivity();
+      drainQueue();
     }
+  }
+  function drainQueue(){
+    if(active||!pendingQueue.length)return;
+    const next=pendingQueue.shift();
+    if(next.args.signal?.aborted){
+      next.resolve({state:'interrupted',text:'查证已中断。'});
+      onActivity();
+      drainQueue();
+      return;
+    }
+    executeItem(next.args,next.trace).then(next.resolve,next.reject);
+  }
+  async function run(args){
+    const term=previewTerm(args);
+    const trace={at:now(),state:'running',stage:'查本机知识',queries:[],
+      ...(term?{term}:{}),
+      ...(args.draftId?{activeDraftId:args.draftId}:{}),
+      ...(args.id?{activeCardId:args.id}:{}),
+      origin:args.force?'重新整理':args.manual?'指定查询':args.news?'新闻':'自主查证'};
+    if(active){
+      if(!args.manual&&!args.force)return {state:'busy',text:'绯月正在查证，请稍后再试。'};
+      if(!isTerm(term))return {state:'invalid',text:'请输入可公开查询的概念词。'};
+      if(sameQueued(active.trace,args,term)||pendingQueue.some(item=>sameQueued(item.trace,args,term))){
+        return {state:'queued',text:`「${term}」已在查证队列中。`};
+      }
+      trace.state='queued';
+      trace.stage='排队中';
+      return new Promise((resolve,reject)=>{
+        pendingQueue.push({args,trace,resolve,reject});
+        onActivity();
+      });
+    }
+    return executeItem(args,trace);
   }
   async function trackedSearch(query,signal,trace,reason){
     const attempt={query,reason,state:'running'};
@@ -403,7 +445,7 @@ export function createKnowledgeResearch({store,model,inspect,search=searchKnowle
       clue,clueOnly:Boolean(correction||newsConfirm),text:correction?'已生成修订稿，请核对后确认。':newsConfirm?'已生成新闻查证草稿，请核对后确认。':'已放入待确认，补足依据后可收录。'};
   }
   async function discover({records,news=false,signal}){
-    if(!records?.length||active||quotaReached(news))return {state:'skip'};
+    if(!records?.length||active||pendingQueue.length||quotaReached(news))return {state:'skip'};
     const candidates=records.filter(Boolean).slice(0,16).map(value=>clean(value,1000));
     if(!candidates.length)return {state:'skip'};
     const counts=new Map();
@@ -490,5 +532,6 @@ export function createKnowledgeResearch({store,model,inspect,search=searchKnowle
     store.note('exclude',{term,keys:[...new Set([term,...aliases].map(key).concat(attempts.flatMap(row=>row.keys)))]});
   }
   return {run,discover,answer,exclude,enrichApproved,
-    activity:()=>active?.trace.term?{...active.trace,receipt:active.receipt}:null};
+    activity:()=>active?.trace.term?{...active.trace,receipt:active.receipt}:null,
+    queue:()=>pendingQueue.map(item=>({...item.trace}))};
 }

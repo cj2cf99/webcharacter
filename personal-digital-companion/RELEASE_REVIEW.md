@@ -1,6 +1,43 @@
-## 2026-12-26 绯月 Decisions API 扩展、知识库选材完整度增强与正在查证页签
+## 2026-12-26 绯月知识库查证与重新整理 FIFO 队列化
 
 状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：知识库「正在查证」应支持队列化，而不是当前只能执行一个、点击下一个时报错「绯月正在查证，请稍后再试」。
+- **核心变更**：
+  - `desktop/knowledge-research.mjs`：手动指定查询与重新整理支持 FIFO 队列（`pendingQueue`）按顺序依次执行，支持同草稿/同词条/同概念词防重复入队；自主查证在队列非空时不抢占；暴露 `queue()` 接口。
+  - `desktop/knowledge-host.mjs`：`activity` 接口与 `knowledge:activity` 事件同步返回 `{ current, queue }`；`pending`（待我确认）列表同时过滤正在查证与排队等待中的所有草稿。
+  - `desktop/knowledge-ui.mjs`：「正在查证」页签同时渲染「进行中」卡片与全部「排队中」卡片，每项完成后自动推进并刷新状态。
+  - `agent/tests/knowledge-library.test.mjs`：新增队列化串行执行与防重复入队回归测试。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `ae6f36a`；纯代码发布，无数据库结构或业务数据变更，跳过数据库备份。
+- **涉及文件（3 个 `desktop/*.mjs`）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 安装后 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/knowledge-research.mjs` | `D51C8145B2658CAA` | `0D633220ADD497F9` |
+| `desktop/knowledge-host.mjs` | `55AE85C9272D3784` | `8500269167540B17` |
+| `desktop/knowledge-ui.mjs` | `A8C6A70FD1EC8F4A` | `CE258CCB6DE78D7A` |
+
+- **回退方案**：安装前原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-research-queue-20261226\install-backup\desktop\`。若异常，退出新实例、等待 5 秒后按备份反向覆盖并重新启动即可。
+
+### 实测验证与花园登记回执
+
+- **语法与测试**：3 个 `.mjs` 目标文件 `node --check` 全部通过；屏蔽 `decisions-api-free` 运行 `agent/tests/knowledge-library.test.mjs` 共 **36/36 全部通过**（`2.48s`）。
+- **常驻启动验收（2026-12-26 13:53 JST）**：旧进程退出并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 并经 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk`；下一条独立命令复测新主进程 **PID `33768`** 存活（启动时间 `2026-12-26 13:53:27 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队待回执）**：核对线上基线修订 `289`（上批次 `feiyue-decisions-researching-20261226` 已确认 `done` 并于 `2026-12-26 13:54 JST` 完成 `ack`），将变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `b42eb3c3460169c26098cecadf364178e68c824c`，未 push 主站），并于 `2026-12-26 13:54:58 JST` 向绯月 `POST /v1/batches` 入队成功：
+  - 批次编号：`feiyue-research-queue-20261226`
+  - 确认摘要：`16213b97a76b4625d0288054c57338ec72e8bf781aee23cdf1c71d60937145b6`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#161` 与明细 `#270`，版本 `36.8 → 36.9`。
+
+---
+
+## 2026-12-26 绯月 Decisions API 扩展、知识库选材完整度增强与正在查证页签
+
+状态为已安装、独立常驻启动并验收通过，花园登记已完成落库并 ack（修订 `288 → 289`，2026-12-26 13:44:14 JST 完成）。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
 
 ### 需求与前后行为
 

@@ -168,7 +168,7 @@ async function hits(){
   showContent(region,pagination);
 }
 const activityStates={
-  running:['进行中','accent'],pending:['待确认','warn'],saved:['已收录','ok'],settled:['草稿已收录','ok'],
+  running:['进行中','accent'],queued:['排队中','info'],pending:['待确认','warn'],saved:['已收录','ok'],settled:['草稿已收录','ok'],
   existing:['已有词条','ok'],covered:['本机已覆盖','ok'],failed:['查证失败','danger'],ambiguous:['含义待核对','warn'],
   interrupted:['已中断','muted'],recorded:['已查过','muted'],archived:['原记录已不在当前库','muted'],
 };
@@ -179,9 +179,9 @@ function activityCard(item){
   heading.append(h('strong',item.term,'fy-title'),chip(label,tone));
   const meta=row(...[item.origin&&h('span',item.origin,'fy-meta'),stamp(item.at)].filter(Boolean));
   const details=h('details');
-  details.dataset.activity=item.id??'current';
+  details.dataset.activity=item.id??(item.state==='queued'?'queued-'+item.term:'current');
   details.open=item.state==='running';
-  details.append(h('summary',item.state==='running'?item.stage:'查看查询与确认'));
+  details.append(h('summary',item.state==='running'?item.stage:item.state==='queued'?'排队中 · 等待前序查证完成':'查看查询与确认'));
   if(item.queries?.length){
     const queries=h('ul',null,'activity-query');
     for(const {query,reason,state,count} of item.queries){
@@ -214,7 +214,7 @@ async function showActivity(live=false){
   const region=h('section',null,'catalog-page'),catalog=h('ul',null,'fy-list');
   region.append(h('h2',shelves.activity.heading,'activity-heading'));
   if(pageNumber===1&&result.current)catalog.append(activityCard(result.current));
-  updateLiveBadge(result.current?.state==='running'||pendingResearch);
+  updateLiveBadge(result.current?.state==='running'||result.queue?.length||pendingResearch);
   for(const item of result.rows.slice(0,6))catalog.append(activityCard(item));
   region.append(catalog.children.length?catalog:empty('暂无查证记录。'));
   const move=step=>async()=>{pageNumber+=step;await list();};
@@ -234,11 +234,15 @@ async function showResearching(live=false){
   const version=++activityVersion;
   const result=await api.run('activity',{page:1});
   if(!showingResearching||version!==activityVersion)return;
-  const active=result.current?.state==='running'?result.current:pendingResearch;
-  updateLiveBadge(Boolean(active));
+  const current=result.current?.state==='running'?result.current:null;
+  const queued=Array.isArray(result.queue)?result.queue:[];
+  const hasAny=Boolean(current||queued.length||pendingResearch);
+  updateLiveBadge(hasAny);
   const region=h('section',null,'catalog-page'),catalog=h('ul',null,'fy-list');
   region.append(shelf());
-  if(active)catalog.append(activityCard(active));
+  if(current)catalog.append(activityCard(current));
+  for(const item of queued)catalog.append(activityCard(item));
+  if(!current&&!queued.length&&pendingResearch)catalog.append(activityCard(pendingResearch));
   region.append(catalog.children.length?catalog:empty('当前没有正在查证或重新整理的内容。'));
   const scroll=live?content.scrollTop:0;
   showContent(region,button('刷新',()=>showResearching(true)),button('指定查询',()=>research(),true));
@@ -250,40 +254,42 @@ function research(entry){
   const term=label('概念词',entry?.body.title??search.value.trim(),{max:79});
   const context=label('想了解的含义或场景（可选）','',{long:true,max:500});
   heading.append(cover('search'),h('h2',entry?'重新整理':'指定绯月查询'),button('返回',entry?()=>open(entry.id,Boolean(entry.instances)):list));
-  form.append(term.wrapper,context.wrapper,h('small','场景留在本机。需要缩小范围时，只附上公开关键词再查。提交后可在「正在查证」查看实时进度。','fy-meta'));
+  form.append(term.wrapper,context.wrapper,h('small','场景留在本机。需要缩小范围时，只附上公开关键词再查。提交后会自动进入「正在查证」队列依次处理。','fy-meta'));
   const run=async()=>{
     const query=term.field.value.trim();
     if(!query){show('请输入要查询的概念词。',true);return;}
-    pendingResearch={term:query,origin:entry?'重新整理':'指定查询',state:'running',stage:'准备开始查证',at:Date.now(),queries:[]};
+    pendingResearch={term:query,origin:entry?'重新整理':'指定查询',state:'running',stage:'正在加入查证队列',at:Date.now(),queries:[]};
     updateLiveBadge(true);
-    view='researching';pageNumber=1;
-    await list();
-    show(entry?`已开始重新整理「${query}」，进度已转入「正在查证」。`:`已开始查询「${query}」，进度已转入「正在查证」。`);
     const job=api.run('research',{term:query,context:context.field.value.trim(),id:entry&&!entry.instances?entry.id:undefined,
       draftId:entry?.instances?entry.id:undefined});
+    view='researching';pageNumber=1;
+    await list();
+    show(entry?`已将「${query}」加入「正在查证」重新整理队列。`:`已将「${query}」加入「正在查证」查询队列。`);
     void job.then(async saved=>{
       pendingResearch=null;
       const act=await api.run('activity',{page:1}).catch(()=>null);
-      updateLiveBadge(act?.current?.state==='running');
+      updateLiveBadge(Boolean(act?.current?.state==='running'||act?.queue?.length));
       if(showingResearching)await showResearching(true);
       else if(showingPending)await list();
       else if(showingActivity&&pageNumber===1)await showActivity(true);
       if(saved?.state==='pending'&&saved.id){
         show(`「${saved.term??query}」已完成查证，请到「待我确认」核对。`);
+      }else if(saved?.state==='queued'){
+        show(saved.text);
       }else{
         show(saved?.text??'查询暂不可用。',!['saved','pending','existing'].includes(saved?.state));
       }
     }).catch(async error=>{
       pendingResearch=null;
       const act=await api.run('activity',{page:1}).catch(()=>null);
-      updateLiveBadge(act?.current?.state==='running');
+      updateLiveBadge(Boolean(act?.current?.state==='running'||act?.queue?.length));
       if(showingResearching)await showResearching(true);
       show(error.message.replace(/^Error invoking remote method '[^']+': Error: /u,''),true);
     });
   };
   form.addEventListener('submit',event=>{event.preventDefault();void task(run);});
   panel.append(heading,form);
-  showContent(panel,button(entry?'开始重新整理':'查询并整理',run,true));
+  showContent(panel,button(entry?'加入重新整理队列':'查询并整理',run,true));
 }
 function label(name,value='',options={}){
   const wrapper=h('label',name),field=h(options.long?'textarea':'input');
@@ -480,8 +486,10 @@ search.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTi
   void task(()=>{pageNumber=1;return list();});
 },180);});
 api.onSelect(id=>void task(()=>open(id,false)));
-api.onActivity(current=>{
-  updateLiveBadge(current?.state==='running'||pendingResearch);
+api.onActivity(payload=>{
+  const current=payload&&'current' in payload?payload.current:payload;
+  const hasQueue=Boolean(payload?.queue?.length);
+  updateLiveBadge(Boolean(current?.state==='running'||hasQueue||pendingResearch));
   manualActivity?.(current);
   if(showingResearching)void showResearching(true).catch(error=>show(error.message,true));
   if(showingPending)void list().catch(error=>show(error.message,true));
@@ -489,7 +497,7 @@ api.onActivity(current=>{
 });
 void task(async()=>{
   const act=await api.run('activity',{page:1}).catch(()=>null);
-  updateLiveBadge(act?.current?.state==='running');
+  updateLiveBadge(Boolean(act?.current?.state==='running'||act?.queue?.length));
   const selected=await api.run('initial');
   if(selected)await open(selected,false);
   else await list();

@@ -942,3 +942,44 @@ test('重新整理待确认草稿期间 activity 暴露 activeDraftId，完成�
   assert.equal(seenDuringRun?.origin,'重新整理');
   assert.equal(research.activity(),null);
 });
+
+test('手动查证与重新整理支持排队依次执行，并暴露 queue 状态与防重复入队',async t=>{
+  const {store}=fixture(t).profile('research-queue');
+  const draft1=store.draft({term:'肉肉',body:{title:'肉肉',aliases:[],definition:'',cases:[],source:''}});
+  const draft2=store.draft({term:'多肉植物',body:{title:'多肉植物',aliases:[],definition:'',cases:[],source:''}});
+  let releaseFirst;
+  const firstEntered=new Promise(resolve=>{
+    releaseFirst=resolve;
+  });
+  let unlockFirst;
+  const firstGate=new Promise(resolve=>{unlockFirst=resolve;});
+  const order=[];
+  const research=createKnowledgeResearch({
+    store,
+    inspect:async()=>({state:'continue'}),
+    search:async query=>{
+      order.push(query);
+      if(order.length===1){releaseFirst();await firstGate;}
+      return {sources:[meatSource]};
+    },
+    model:{memory:async(input)=>{
+      const parsed=JSON.parse(input);
+      return {...meat(),title:parsed.概念==='多肉植物'?'景天科多肉':'多肉植物',aliases:[parsed.概念]};
+    }}
+  });
+  const p1=research.run({term:'肉肉',draftId:draft1.id,force:true,manual:true});
+  await firstEntered;
+  const p2=research.run({term:'多肉植物',draftId:draft2.id,force:true,manual:true});
+  const dup=await research.run({term:'多肉植物',draftId:draft2.id,force:true,manual:true});
+  assert.equal(dup.state,'queued');
+  assert.equal(research.queue().length,1);
+  assert.equal(research.queue()[0].activeDraftId,draft2.id);
+  assert.equal(research.queue()[0].state,'queued');
+  unlockFirst();
+  const [r1,r2]=await Promise.all([p1,p2]);
+  assert.equal(r1.state,'saved');
+  assert.equal(r2.state,'saved');
+  assert.deepEqual(order,['肉肉','多肉植物']);
+  assert.equal(research.activity(),null);
+  assert.equal(research.queue().length,0);
+});

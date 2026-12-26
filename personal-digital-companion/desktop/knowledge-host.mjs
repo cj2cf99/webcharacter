@@ -22,7 +22,7 @@ export function attachKnowledge(electron,{root,bundle,profile,model,researchMode
   const lifetime=new AbortController();
   let panel,closed=false,period='';
   function activityChanged(){
-    if(panel&&!panel.isDestroyed())panel.webContents.send('knowledge:activity',research.activity());
+    if(panel&&!panel.isDestroyed())panel.webContents.send('knowledge:activity',{current:research.activity(),queue:research.queue()});
   }
   function backup(force=false){
     if(closed||!enabled)return;
@@ -76,14 +76,12 @@ export function attachKnowledge(electron,{root,bundle,profile,model,researchMode
     list:args=>{
       const result=store.items(args);
       if(args?.view==='pending'){
-        const current=research.activity();
-        if(current?.state==='running'){
-          const activeKey=current.term?.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu,'');
-          result.rows=result.rows.filter(row=>{
-            if(current.activeDraftId&&row.id===current.activeDraftId)return false;
-            if(activeKey&&row.title?.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu,'')===activeKey)return false;
-            return true;
-          });
+        const activeItems=[research.activity(),...research.queue()].filter(Boolean);
+        if(activeItems.length){
+          const norm=v=>v?.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu,'');
+          const ids=new Set(activeItems.map(item=>item.activeDraftId).filter(Boolean));
+          const keys=new Set(activeItems.map(item=>norm(item.term)).filter(Boolean));
+          result.rows=result.rows.filter(row=>!ids.has(row.id)&&!keys.has(norm(row.title)));
         }
       }
       return result;
@@ -92,7 +90,7 @@ export function attachKnowledge(electron,{root,bundle,profile,model,researchMode
     hits:args=>store.journal('hit',{limit:7,offset:6*Math.max(0,Number.isSafeInteger(args.page)?args.page-1:0)}),
     activity:args=>{
       const current=research.activity();
-      return {current,rows:store.researchActivities(args.page,current?.receipt)};
+      return {current,queue:research.queue(),rows:store.researchActivities(args.page,current?.receipt)};
     },
     extract:args=>saveAs('导出筛选词条','feiyue-knowledge-index.json',{name:'知识条目 JSON',extensions:['json']},
       path=>writeFileSync(path,JSON.stringify(store.extract(args),null,2)+'\n',{flag:'wx'})),
