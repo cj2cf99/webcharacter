@@ -23,7 +23,7 @@
 | `flow-draw.mjs` | 核心状态机与调度器：开关、配额校验（图片 60m 滑动窗 / 视频 JST 自然日）、串行锁、授权状态与自动恢复意图（`resumeOn`）、连续失败暂停、成品元数据与清理。不引用 Electron，便于纯 Node 单测 |
 | `flow-draw-prompt.mjs` | 起念与提示词流水线：收集绯月情绪/日记/此刻所想/记忆摘要 → 加载基础模板 → 调用 AI 接口按模板扩展 → 本地底线校验补缺 → 调用 `tryGeminiDecisions` 完备性门控（最多返修 1 次） |
 | `flow-draw-templates.json` | 图片与视频两套基础模板、必填底线槽位与兜底默认句、质量避坑约束，改文件即生效 |
-| `flow-draw-driver.mjs` | Google Flow 浏览器会话与页面自动化：管理持久化登录会话、授权/掉线检测、登录窗口拉起与自动收起、切图片/视频模式、可选上传参考图、填提示词、在设置弹层内读取参数、触发生成并在已授权会话内抓取成品字节按真实格式落盘 |
+| `flow-draw-driver.mjs` | Google Flow 驱动（调用本机 `gflow` CLI v0.123.0）：管理 `gflow auth status` / `auth renew` 自动无头续期 / `auth login` 交互登录恢复、自动复用已有 Flow `project_id`、执行 `image gen`（`nano3`）/ `video gen`（`veo-lite`）并按真实字节魔数保存成品 |
 | `flow-draw-host.mjs` | Electron 宿主装配：托管「Flow 抽卡控制窗」与「Flow 抽卡作品展示窗」两个独立窗口、IPC 注册、回收站、气泡与系统通知回调、热态菜单项联动、闲时钩子接入 |
 | `flow-draw-preload.cjs` | 两窗口共用的预加载脚本，暴露 `run(action, args)` 与 `onChanged` |
 | `flow-draw.html` / `.css` / `flow-draw-ui.mjs` | 「Flow 抽卡」控制面板（授权、开关、配额、手动触发、参考图、最近日志、直达作品页） |
@@ -37,13 +37,11 @@
 
 ## 3. 授权与授权掉线便捷重授权设计（R9）
 
-### 3.1 浏览器会话选型（已做前置实测）
-- **主方案（首选）**：Electron 独立持久化分区 `session.fromPartition('persist:google-flow')`。
-  - 与 `session.defaultSession`（全拦截离线）完全隔离；仅在该分区内放行 `flow.google.com`、`labs.google`、`accounts.google.com`、`*.googleusercontent.com`、`*.gstatic.com`、`*.googleapis.com`、`*.google.com` 等必需域名。
-  - 将该分区的 `User-Agent` 去除 `Electron/x.x` 标识（实测为标准 `Chrome/156.0.8078.100` UA）。
-  - **2026-12-26 隔离实测结果**：在 Electron 45.3.4 下，独立分区访问 `https://flow.google.com/about` 并点击「使用 Google Flow 创建」成功跳转至 `https://accounts.google.com/v3/signin/identifier`，页面正常呈现邮箱输入框（`hasEmailInput: true`，`blocked: false`）。注：输入邮箱点击“下一步”后的第二道安全校验仅能在用户本人首次登录时实测。
-- **应急切换预案（第一期不编写代码，避免死代码与过度设计）**：仅当用户首次实机输入邮箱后被 Google 二次校验拒绝时，再将 `flow-draw-driver.mjs` 内部实现切换为“独立用户数据目录拉起本机 Chrome/Edge + Node 24 原生 WebSocket CDP”，保持上层接口与授权体验不变。
-- **专属项目复用**：首次新建项目后将其 `/project/<uuid>` URL 写入 `state.json` 的 `projectUrl` 复用，避免每次抽卡新建空项目污染用户的 Flow 项目列表（若项目失效/被删则自动回退首页新建并更新 `projectUrl`）。
+### 3.1 底层驱动选型（已切换为本机 `gflow` CLI）
+- **现行方案**：调用本机已安装的 **`gflow` CLI**（`C:\Users\asura\.local\bin\gflow.exe`，已升级至 `0.123.0` + 配套 Chromium `v1260`）。
+  - 探活时先 `gflow auth status`，失效时自动尝试一次 `gflow auth renew` 无头续期；仍未就绪则触发便捷重授权提醒。
+  - 点击「立即登录」时直接拉起 `gflow auth login` 交互登录窗，登录完成后自动探活并恢复原开关。
+  - 生图走 `gflow image gen --model nano3 --aspect 16:9 -n 1 --out-file ... --json`（带参考图加 `--ref`），生视频走 `gflow video gen --model veo-lite --aspect 16:9 --count 1 --out-file ... --json`；自动复用已有 `project_id`（优先已存 `projectUrl`，否则取 `gflow project list --json` 首个项目），静音版本检查（`GFLOW_CLI_UPDATE_CHECK=0`），按真实字节魔数校准图片扩展名（兼容 `gflow` 自动改写 `.jpg`/`.webp`）。
 
 ### 3.2 掉线判定条件
 在每次打开面板、执行前置探活或自动化操作期间，命中以下任一情况即判定 `authState = 'required'`：

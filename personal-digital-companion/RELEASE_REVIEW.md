@@ -1,3 +1,31 @@
+## 2026-12-26 绯月 Flow 抽卡切换本机 gflow CLI 驱动并完成真机生图验收
+
+状态为**已安装、独立常驻启动并完成真机生图验收，自动抽卡已开启（1 小时生图冷却），花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：使用本机已安装的第三方 `gflow` CLI 替代 Electron DOM 自动化驱动；完成真机生图端到端测试后，恢复 1 小时生图冷却、打开自动抽卡、登记花园并提交推送 Git。
+- **核心变更**：
+  - `desktop/flow-draw-driver.mjs`：重写为调用本机 `gflow` CLI（已升级至 `0.123.0` + Chromium `v1260`），支持 `gflow auth status` / `auth renew` 无头自动续期 / `auth login` 交互重登、自动复用已有 Flow `project_id`、`GFLOW_CLI_UPDATE_CHECK=0` 静音、`image gen`（`nano3`）/ `video gen`（`veo-lite`）生成，以及自动探测 `gflow` 改写后的 `.jpg`/`.webp`/`.png` 真实扩展名。
+  - `desktop/flow-draw.mjs`：恢复图片 60 分钟滑动窗口冷却（`IMAGE_COOLDOWN_MS`）。
+  - `docs/FLOW_DRAW_DESIGN.md`：同步底层驱动选型为本机 `gflow` CLI。
+- **数据库与配置兼容性**：纯代码发布，跳过数据库备份；正式版 `state.json` 已开启 `"on": true`（自动抽卡已启用）。
+
+### 基线、回退与实测回执
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `7594491`。
+- **回退方案**：原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-flow-draw-gflow-20261226\install-backup\desktop\`，退出新实例等待 5 秒后覆盖还原并重启即可。
+- **实测验证**：
+  - 真机端到端生图实测通过（经绯月起念 → 基础模板 + AI 扩展 → Decisions 门控 → `gflow` 出图落盘并完整记入作品页 `items`）。
+  - 恢复 1 小时冷却后：`node --check` 通过、`agent/tests/flow-draw.test.mjs` **7/7 全部通过**、`build-desktop.mjs` 与 `test-desktop-shell.mjs` **PASS**。
+  - **常驻启动验收（2026-12-26 15:37 JST）**：旧主进程（PID `8084`）退出并等待 5 秒释放 8765 端口后，置 `state.json` 的 `on = true`，清除 `ELECTRON_RUN_AS_NODE` 经 `explorer.exe` 拉起正式安装实例；独立复测新主进程 **PID `24644`** 存活（启动 `2026-12-26 15:37:38 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队待回执）**：核对线上基线修订 `292`（上批次 `feiyue-flow-draw-20261226` 已落库 `37.1`），变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `c75626608e0e6be7e0962754cdc9d28ab13208fa`，未 push 主站），并于 `2026-12-26 15:39:06 JST` 向绯月 `POST /v1/batches` 入队成功（`HTTP 202`）：
+  - 批次编号：`feiyue-flow-draw-gflow-20261226`
+  - 确认摘要：`8c81ac025d06222295486797c5a07977d9175185f6ae6514697fd1c777b809d1`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，版本 `37.1 → 37.2`。
+
+---
+
 ## 2026-12-26 绯月 Google Flow 自主抽卡与独立作品展示分析页
 
 状态为**已安装、独立常驻启动并验收通过，花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
