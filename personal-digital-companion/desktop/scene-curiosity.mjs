@@ -5,6 +5,7 @@ import {atomicFile,optional} from './memory-archive.mjs';
 import {tokyoDay} from './conversation-history.mjs';
 import {captureAllDisplays,encodeImage,parseVisionJson} from './vision-client.mjs';
 import {fields} from './emotion-service.mjs';
+import {tryGeminiDecisions} from './ai-gateway.mjs';
 
 const word={type:'string',maxLength:320};
 const reflection=fields({choice:{enum:['reflect','wait']},idea:word});
@@ -111,9 +112,24 @@ export function createSceneCuriosity({profile,memory,diary,model,vision,electron
     const decision=await analyze({...data,念头:asText(first.idea)},
       '根据这一刻独立于当前屏幕画面决定想表达的文字内容：ask 时只问一个真正想知道的问题，用你和老公平常说话的语气；凡希望他回答的都用 ask。share 分享，quiet 自己想。record 独立选日记、念叨或不记。猜测用第一人称，不虚构他的回答。若无其他灵感从哲学找突破。text 写实际想说或记下的话。focus 留空。想借自己的画表达时 drawing 填独立绘图描述，否则留空。',expression);
     signal.throwIfAborted();if(!eligible())return {detail:'本轮略过'};
-    const {action,record}=decision,text=asText(decision.text),drawing=asText(decision.drawing);
+    let {action,record}=decision;
+    const text=asText(decision.text),drawing=asText(decision.drawing);
     if(!text||!['ask','share','quiet'].includes(action)||!['diary','nag','none'].includes(record)||
         action==='quiet'&&record==='none'||last?.text===text)return {detail:'这次安静结束'};
+    if(action!=='quiet'){
+      const gate=await tryGeminiDecisions({
+        input:JSON.stringify({最近念头:last?.text||'',最近回答:last?.reply||'',本次拟说:text,动作:action}),
+        questions:{
+          novel:{type:'noul',instructions:'与最近念头相比，本次拟说是否有实质新意而非换壳重复？无最近念头时为真。'},
+          specific:{type:'noul',instructions:'本次拟说是否具体、有真实切入点，而非空泛抽象的哲学套话？'}
+        }
+      },{signal,purpose:'此刻所想质量门控'});
+      const novelP=gate?.answers?.novel?.noul,specificP=gate?.answers?.specific?.noul;
+      if((typeof novelP==='number'&&novelP<=0.25)||(typeof specificP==='number'&&specificP<=0.25)){
+        action='quiet';
+        if(record==='none')return {detail:'这次安静结束'};
+      }
+    }
     const s={id:randomUUID(),at:now(),action,record,text,seen:'',drawing,frames:[]};
     if(action==='quiet'){await save(s);await finish(s,'');return {detail:'已整理这次想法'};}
     await save(s);await write(pending,{id:s.id,at:s.at});return deliver(s,signal);

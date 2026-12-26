@@ -1,3 +1,47 @@
+## 2026-12-26 绯月 Decisions API 扩展、知识库选材完整度增强与正在查证页签
+
+状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：排查并补齐适合接入 Google Gemini Decisions API 的位置，重点提升知识库选材质量与最终结果完整度；知识库新增「正在查证」页签，重新整理和新查询内容统一在「正在查证」体现，仅查询完成且需用户确认的内容出现在「待我确认」中。
+- **核心变更**：
+  - `desktop/knowledge-research.mjs`：`discover()` 支持多候选（1–3 个）并通过 Decisions API 做「知识库选材价值评估」（沉淀价值 `score` + 真实缺口 `noul`），过滤泛词与噪音；`investigate()` 复用多条高分摘录并在「知识库合理性判定」新增 `completeness_score`（不达标触发深度思考矫正），二次精查时重置首轮高分摘录缓存；`run()` 记录 `activeDraftId` / `activeCardId`。
+  - `desktop/personality-nags.mjs`：`diaryOpening()` 前置 Decisions `choice` 预判，高置信 `answered` / `unrelated` 直接跳过。
+  - `desktop/diary-audit.mjs`：`discover()` 在 `compare` 前新增 Decisions `noul` 矛盾初筛，无实质矛盾组直接跳过。
+  - `desktop/scene-curiosity.mjs`：`run()` 弹出/入待确认前新增 Decisions 质量门控（`novel` + `specific`），重复或空泛时降级为 `quiet`。
+  - `desktop/knowledge.html`、`desktop/knowledge.css`、`desktop/knowledge-ui.mjs`、`desktop/knowledge-host.mjs`：新增「正在查证」页签与呼吸状态点，重新整理和新查询提交后立即转入「正在查证」实时追踪；「待我确认」列表自动过滤正在重新整理/查证中的草稿。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `d4a8706`；纯代码发布，无数据库结构或业务数据变更，跳过数据库备份。
+- **涉及文件（8 个 `desktop/*` 文件）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 安装后 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/knowledge-research.mjs` | `74E493FD3772FE5B` | `D51C8145B2658CAA` |
+| `desktop/knowledge-host.mjs` | `242053FCDEDBC1A1` | `55AE85C9272D3784` |
+| `desktop/knowledge.html` | `137D667C9F2E63A6` | `107EEF50D17DE1BC` |
+| `desktop/knowledge.css` | `7C3D8BD927658902` | `BDA07A06E4334ABD` |
+| `desktop/knowledge-ui.mjs` | `E7FC2BB40CC2282C` | `A8C6A70FD1EC8F4A` |
+| `desktop/personality-nags.mjs` | `7746509A1A35C952` | `B3E368A7C682C7EF` |
+| `desktop/diary-audit.mjs` | `8786241160641AEF` | `C8738D78FBB5B166` |
+| `desktop/scene-curiosity.mjs` | `A402609A46E8C8F1` | `3C09FBA0589B517D` |
+
+- **回退方案**：安装前原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-decisions-researching-20261226\install-backup\desktop\`。若异常，退出新实例、等待 5 秒后按备份反向覆盖并重新启动即可。
+
+### 实测验证、自审与花园登记回执
+
+- **语法与测试**：6 个 `.mjs` 目标文件 `node --check` 全部通过；屏蔽 `decisions-api-free` 运行 `knowledge-library.test.mjs`、`diary-audit.test.mjs`、`scene-curiosity.test.mjs`、`personality-memory.test.mjs` 共 **96/96 全部通过**（`9.8s`）。
+- **自审**：完成 3 轮自审（第 2、3 轮连续零新问题、零遗留），结论「自审通过」，明细报告见 `docs/reviews/SELF_AUDIT_REVIEW_2026-12-26.md`。
+- **常驻启动验收（2026-12-26 13:41 JST）**：旧进程（PID `29048` 等）退出并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 并经 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk`；下一条独立命令复测新主进程 **PID `30056`** 存活（启动时间 `2026-12-26 13:41:25 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队待回执）**：核对线上基线修订 `288`，将 `registration.json` 与 `step-001.sql` 提交至 `G:\cloudflare\myapp`（本地提交 `0dc49e16a3ce3920faabb40933ba5879ded691e5`，未 push 主站），并于 `2026-12-26 13:43:47 JST` 向绯月 `POST /v1/batches` 入队成功：
+  - 批次编号：`feiyue-decisions-researching-20261226`
+  - 确认摘要：`d56c654ac7e58115d1a02723d7f27b1d475fecdfd04f6a1e05e4926531ab835f`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#160` 与明细 `#269`，版本 `36.7 → 36.8`。
+
+---
+
 ## 2026-12-26 绯月念叨轮询优先级调整与润色后手记新闻段过滤
 
 状态为已安装、独立常驻启动并验收通过（本次用户明确跳过花园登记）。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

@@ -12,10 +12,13 @@ const shelves={
   index:{heading:'知识索引',summary:'标题 · 别称 · 双向链接',icon:'search'},
   hits:{heading:'查库记录',summary:'检索候选 · 确认采用',icon:'note'},
   activity:{heading:'查证记录',icon:'search'},
+  researching:{heading:'正在查证',summary:'重新整理与新查询实时进度',icon:'search'},
   backup:{heading:'备份与恢复',summary:'每周、每月各留一份',icon:'box'},
 };
 let view='positive',pageNumber=1,request=0,busy=false;
-let showingActivity=false,activityVersion=0,manualActivity;
+let showingActivity=false,showingResearching=false,showingPending=false,activityVersion=0,manualActivity,pendingResearch=null;
+const researchingNav=document.querySelector('.catalog-nav button[data-view=researching]');
+function updateLiveBadge(active){researchingNav?.classList.toggle('is-live',Boolean(active));}
 
 function h(tag,value,classes){
   const el=document.createElement(tag);
@@ -70,9 +73,11 @@ async function task(run){
 }
 function pageChrome(detail=false){
   for(const control of document.querySelectorAll('.catalog-nav button'))control.setAttribute('aria-pressed',String(control.dataset.view===view));
-  toolbar.hidden=detail||['backup','hits','activity'].includes(view);
+  toolbar.hidden=detail||['backup','hits','activity','researching'].includes(view);
   showingActivity=!detail&&view==='activity';
-  if(!showingActivity)activityVersion++;
+  showingResearching=!detail&&view==='researching';
+  showingPending=!detail&&view==='pending';
+  if(!showingActivity&&!showingResearching)activityVersion++;
   filter.hidden=!['index','pending'].includes(view);
   newButton.hidden=!['positive','negative'].includes(view);
   researchButton.hidden=!['positive','index'].includes(view);
@@ -82,6 +87,7 @@ async function list(){
   if(view==='backup')return backups();
   if(view==='hits')return hits();
   if(view==='activity')return showActivity();
+  if(view==='researching')return showResearching();
   const local=++request;
   const result=await api.run('list',{view,kind:filter.value,query:search.value.trim(),page:pageNumber});
   if(local!==request)return;
@@ -208,6 +214,7 @@ async function showActivity(live=false){
   const region=h('section',null,'catalog-page'),catalog=h('ul',null,'fy-list');
   region.append(h('h2',shelves.activity.heading,'activity-heading'));
   if(pageNumber===1&&result.current)catalog.append(activityCard(result.current));
+  updateLiveBadge(result.current?.state==='running'||pendingResearch);
   for(const item of result.rows.slice(0,6))catalog.append(activityCard(item));
   region.append(catalog.children.length?catalog:empty('暂无查证记录。'));
   const move=step=>async()=>{pageNumber+=step;await list();};
@@ -223,38 +230,60 @@ async function showActivity(live=false){
   }
   if(live)content.scrollTop=scroll;
 }
+async function showResearching(live=false){
+  const version=++activityVersion;
+  const result=await api.run('activity',{page:1});
+  if(!showingResearching||version!==activityVersion)return;
+  const active=result.current?.state==='running'?result.current:pendingResearch;
+  updateLiveBadge(Boolean(active));
+  const region=h('section',null,'catalog-page'),catalog=h('ul',null,'fy-list');
+  region.append(shelf());
+  if(active)catalog.append(activityCard(active));
+  region.append(catalog.children.length?catalog:empty('当前没有正在查证或重新整理的内容。'));
+  const scroll=live?content.scrollTop:0;
+  showContent(region,button('刷新',()=>showResearching(true)),button('指定查询',()=>research(),true));
+  if(live)content.scrollTop=scroll;
+}
 function research(entry){
   pageChrome(true);
   const panel=h('section',null,'detail'),heading=h('header',null,'editor-heading'),form=h('form',null,'editor-paper');
   const term=label('概念词',entry?.body.title??search.value.trim(),{max:79});
   const context=label('想了解的含义或场景（可选）','',{long:true,max:500});
-  const progress=h('ul',null,'fy-list research-live');
-  progress.setAttribute('aria-label','当前查证');
-  progress.hidden=true;
   heading.append(cover('search'),h('h2',entry?'重新整理':'指定绯月查询'),button('返回',entry?()=>open(entry.id,Boolean(entry.instances)):list));
-  form.append(term.wrapper,context.wrapper,h('small','场景留在本机。需要缩小范围时，只附上公开关键词再查。','fy-meta'));
+  form.append(term.wrapper,context.wrapper,h('small','场景留在本机。需要缩小范围时，只附上公开关键词再查。提交后可在「正在查证」查看实时进度。','fy-meta'));
   const run=async()=>{
-    show('正在查库、检索并核对资料…');
     const query=term.field.value.trim();
-    manualActivity=current=>{
-      if(current?.term!==query)current=null;
-      progress.replaceChildren(...(current?[activityCard(current)]:[]));
-      progress.hidden=!current;
-    };
-    let saved;
-    try{
-      saved=await api.run('research',{term:query,context:context.field.value.trim(),id:entry&&!entry.instances?entry.id:undefined,
-        draftId:entry?.instances?entry.id:undefined});
-    }finally{
-      manualActivity(null);
-      manualActivity=undefined;
-    }
-    if(saved?.id)await open(saved.id,saved.state==='pending');
-    show(saved?.text??'查询暂不可用。',!['saved','pending','existing'].includes(saved?.state));
+    if(!query){show('请输入要查询的概念词。',true);return;}
+    pendingResearch={term:query,origin:entry?'重新整理':'指定查询',state:'running',stage:'准备开始查证',at:Date.now(),queries:[]};
+    updateLiveBadge(true);
+    view='researching';pageNumber=1;
+    await list();
+    show(entry?`已开始重新整理「${query}」，进度已转入「正在查证」。`:`已开始查询「${query}」，进度已转入「正在查证」。`);
+    const job=api.run('research',{term:query,context:context.field.value.trim(),id:entry&&!entry.instances?entry.id:undefined,
+      draftId:entry?.instances?entry.id:undefined});
+    void job.then(async saved=>{
+      pendingResearch=null;
+      const act=await api.run('activity',{page:1}).catch(()=>null);
+      updateLiveBadge(act?.current?.state==='running');
+      if(showingResearching)await showResearching(true);
+      else if(showingPending)await list();
+      else if(showingActivity&&pageNumber===1)await showActivity(true);
+      if(saved?.state==='pending'&&saved.id){
+        show(`「${saved.term??query}」已完成查证，请到「待我确认」核对。`);
+      }else{
+        show(saved?.text??'查询暂不可用。',!['saved','pending','existing'].includes(saved?.state));
+      }
+    }).catch(async error=>{
+      pendingResearch=null;
+      const act=await api.run('activity',{page:1}).catch(()=>null);
+      updateLiveBadge(act?.current?.state==='running');
+      if(showingResearching)await showResearching(true);
+      show(error.message.replace(/^Error invoking remote method '[^']+': Error: /u,''),true);
+    });
   };
   form.addEventListener('submit',event=>{event.preventDefault();void task(run);});
-  panel.append(heading,form,progress);
-  showContent(panel,button('查询并整理',run,true));
+  panel.append(heading,form);
+  showContent(panel,button(entry?'开始重新整理':'查询并整理',run,true));
 }
 function label(name,value='',options={}){
   const wrapper=h('label',name),field=h(options.long?'textarea':'input');
@@ -452,10 +481,15 @@ search.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTi
 },180);});
 api.onSelect(id=>void task(()=>open(id,false)));
 api.onActivity(current=>{
+  updateLiveBadge(current?.state==='running'||pendingResearch);
   manualActivity?.(current);
+  if(showingResearching)void showResearching(true).catch(error=>show(error.message,true));
+  if(showingPending)void list().catch(error=>show(error.message,true));
   if(showingActivity&&pageNumber===1)void showActivity(true).catch(error=>show(error.message,true));
 });
 void task(async()=>{
+  const act=await api.run('activity',{page:1}).catch(()=>null);
+  updateLiveBadge(act?.current?.state==='running');
   const selected=await api.run('initial');
   if(selected)await open(selected,false);
   else await list();

@@ -73,7 +73,21 @@ export function attachKnowledge(electron,{root,bundle,profile,model,researchMode
   }
   const handlers={
     initial:()=>{const id=selected;selected=undefined;return id;},
-    list:args=>store.items(args),
+    list:args=>{
+      const result=store.items(args);
+      if(args?.view==='pending'){
+        const current=research.activity();
+        if(current?.state==='running'){
+          const activeKey=current.term?.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu,'');
+          result.rows=result.rows.filter(row=>{
+            if(current.activeDraftId&&row.id===current.activeDraftId)return false;
+            if(activeKey&&row.title?.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu,'')===activeKey)return false;
+            return true;
+          });
+        }
+      }
+      return result;
+    },
     detail:args=>store.detail(args.id,args.isGroup),
     hits:args=>store.journal('hit',{limit:7,offset:6*Math.max(0,Number.isSafeInteger(args.page)?args.page-1:0)}),
     activity:args=>{

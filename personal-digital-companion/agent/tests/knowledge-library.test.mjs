@@ -921,3 +921,24 @@ test('有日常念叨候选时，日常知识自主查证不截胡，无候选�
   assert.match(second.detail,/已收录通论/);
   assert.equal(discoverCalls,1);
 });
+
+test('重新整理待确认草稿期间 activity 暴露 activeDraftId，完成后恢复为空',async t=>{
+  const {store}=fixture(t).profile('researching-draft');
+  const draft=store.draft({term:'肉肉',body:{title:'肉肉',aliases:[],definition:'',cases:[],source:''}});
+  let seenDuringRun=null;
+  const research=createKnowledgeResearch({
+    store,
+    inspect:async()=>({state:'continue'}),
+    search:async()=>{
+      seenDuringRun=research.activity();
+      return {sources:[meatSource]};
+    },
+    model:{memory:async()=>meat()}
+  });
+  const result=await research.run({term:'肉肉',draftId:draft.id,force:true,manual:true});
+  assert.equal(result.state,'saved');
+  assert.equal(seenDuringRun?.state,'running');
+  assert.equal(seenDuringRun?.activeDraftId,draft.id);
+  assert.equal(seenDuringRun?.origin,'重新整理');
+  assert.equal(research.activity(),null);
+});
