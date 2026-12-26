@@ -82,7 +82,18 @@ export function createSceneCuriosity({profile,memory,diary,model,vision,electron
       const status=await checkUserBusy(vision,electron,signal);
       signal.throwIfAborted();
       if(!eligible())return {detail:'稍后展示'};
-      if(status.busy)return {detail:'用户正忙，暂缓打扰'};
+      if(status.busy){
+        if(queueQuestion){
+          const outcome=await queueQuestion(s,signal);
+          if(!outcome)return {detail:'用户正忙，等待加入后台待确认'};
+          await write(recent,{text:s.text,reply:'',at:s.at});
+          await optional(unlink(pending));
+          return {detail:outcome==='resolved'?'用户正忙，疑点已用本机知识核对':
+            s.action==='share'?'用户正忙，已转为后台提醒分享':'用户正忙，已转入后台念叨待确认'};
+        }
+        await finish(s,'');
+        return {detail:'用户正忙，已静默留档'};
+      }
     }
     if(s.action==='ask'&&queueQuestion){
       const outcome=await queueQuestion(s,signal);

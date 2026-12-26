@@ -1,6 +1,41 @@
-## 2026-12-26 绯月知识库查证与重新整理 FIFO 队列化
+## 2026-12-26 绯月此刻所想忙时改为后台提醒分享或念叨
 
 状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：「闲时 · 此刻所想」判断用户当前正在忙时，不再停留在待分析/暂缓打扰状态反复触发，改为提醒性内容分享或念叨挂在后台。
+- **核心变更**：
+  - `desktop/scene-curiosity.mjs`：`deliver()` 在 `checkUserBusy` 判为正忙时，不再弹窗或停留于 `curiosity-pending.json`，改为直接通过 `queueQuestion(s, signal)` 挂入后台「待确认 / 念叨」队列并清理待展示状态。
+  - `desktop/shell.mjs`：`queueQuestion` 为 `share` 类型标记 `此刻所想 · 分享`（心情 `分享`），为 `ask` 类型标记 `此刻所想`（心情 `好奇`）。
+  - `agent/tests/scene-curiosity.test.mjs`：新增忙时转后台提醒分享或念叨并清理待展示状态的回归测试。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `d990a20`；纯代码发布，无数据库结构或业务数据变更，跳过数据库备份。
+- **涉及文件（2 个 `desktop/*.mjs`）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 安装后 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/scene-curiosity.mjs` | `3C09FBA0589B517D` | `A8899CEB1CA1466A` |
+| `desktop/shell.mjs` | `C45CE3292B26B8E3` | `695227DD8F418D26` |
+
+- **回退方案**：安装前原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-curiosity-busy-bg-20261226\install-backup\desktop\`。若异常，退出新实例、等待 5 秒后按备份反向覆盖并重新启动即可。
+
+### 实测验证与花园登记回执
+
+- **语法与测试**：2 个 `.mjs` 目标文件 `node --check` 全部通过；屏蔽 `decisions-api-free` 运行 `agent/tests/scene-curiosity.test.mjs` 共 **11/11 全部通过**（`659ms`）。
+- **常驻启动验收（2026-12-26 14:00 JST）**：旧进程退出并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 并经 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk`；下一条独立命令复测新主进程 **PID `14572`** 存活（启动时间 `2026-12-26 14:00:51 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队待回执）**：核对线上基线修订 `290`（上批次 `feiyue-research-queue-20261226` 已确认 `done` 并完成 `ack`），将变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `612d42fed433eebf346305987cd2febe0ffcbf85`，未 push 主站），并于 `2026-12-26 14:02:11 JST` 向绯月 `POST /v1/batches` 入队成功：
+  - 批次编号：`feiyue-curiosity-busy-bg-20261226`
+  - 确认摘要：`bb13b4c1ee1704ddce42be5759a2e79e63af2787aefc3d5b4767d88af70a2bee`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#162` 与明细 `#271`，版本 `36.9 → 37.0`。
+
+---
+
+## 2026-12-26 绯月知识库查证与重新整理 FIFO 队列化
+
+状态为已安装、独立常驻启动并验收通过，花园登记已完成落库并 ack（修订 `289 → 290`，2026-12-26 13:55:26 JST 完成）。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
 
 ### 需求与前后行为
 

@@ -570,10 +570,11 @@ export async function startDesktop(electron,options={}){
       show:scenePanel.show,draw:screenQuestion.drawScene,
       queueQuestion:async(scene,signal)=>{
         if(diary.nags().some(n=>n.source==='curiosity'&&n.source_id===scene.id))return true;
-        const candidate={source:'curiosity',source_id:scene.id,title:scene.text,reason:'此刻所想',priority:2,
+        const candidate={source:'curiosity',source_id:scene.id,title:scene.text,
+          reason:scene.action==='share'?'此刻所想 · 分享':'此刻所想',priority:2,
           localContext:scene.seen,localSceneAt:scene.at,localOnly:scene.record==='none'};
         const checked=await nags.prepareQuestion(candidate,scene.text,signal);
-        return checked==='resolved'?'resolved':checked==='ask'&&nags.enqueue(candidate,{mood:'好奇'});
+        return checked==='resolved'?'resolved':checked==='ask'&&nags.enqueue(candidate,{mood:scene.action==='share'?'分享':'好奇'});
       },
       context:()=>emotion?.expression()??'平静',wake:()=>checks.enqueue('curiosity'),
       eligible:()=>memoryIdle()&&roomForUnsolicitedPanel()&&win.isVisible()&&!menuOpen&&checks.polls().some(p=>p.id==='curiosity'&&p.enabled)&&

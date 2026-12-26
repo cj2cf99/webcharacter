@@ -138,3 +138,20 @@ test('未授权运行或模型主动选择休息时不采集，异常坐标不�
   const off=createSceneCuriosity({...f.options,eligible:()=>false});await off.run(signal);off.close();assert.equal(f.captures(),0);
   for(const v of ['null','[950,10,100,100]','[]','[1,2,0,4]'])assert.equal(readBox(v),null);
 });
+test('判断用户正忙时不再弹窗，改为后台提醒分享或念叨并清理待展示状态',async t=>{
+  const queued=[];let shown=0;
+  const f=await setup(t,{action:'share',record:'diary',text:'今天云层散开时的光影很像你上次提过的构图。',focus:'',drawing:''});
+  const service=createSceneCuriosity({
+    ...f.options,
+    show:async()=>{shown++;return true;},
+    vision:async(_q,_img,_sig,opts)=>opts?.schema?.properties?.busy?{data:{busy:true,reason:'正在专注编码'}}:{text:'{}'},
+    queueQuestion:async s=>{queued.push(s);return true;}
+  });
+  t.after(()=>service.close());
+  const res=await service.run(signal);
+  assert.equal(res.detail,'用户正忙，已转为后台提醒分享');
+  assert.equal(shown,0);
+  assert.equal(queued.length,1);
+  assert.equal(queued[0].action,'share');
+  assert.equal(await readFile(join(f.profile,'curiosity-pending.json'),'utf8').catch(()=>null),null);
+});
