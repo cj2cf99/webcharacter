@@ -7,6 +7,8 @@ import {watchChanges,warnLiveUpdate} from './live-files.mjs';
 export const pages = {
   'news-notice.html':['feiyue-surface.css','news-notice.css'],
   'card-draw.html':['feiyue-surface.css','card-draw.css','card-draw-ui.mjs'],
+  'flow-draw.html':['feiyue-surface.css','flow-draw.css','flow-draw-ui.mjs'],
+  'flow-gallery.html':['feiyue-surface.css','flow-gallery.css','flow-gallery-ui.mjs'],
   'knowledge.html':['feiyue-surface.css','knowledge.css','knowledge-ui.mjs'],
   'study.html':['feiyue-surface.css','study.css','study-ui.mjs','pair-choice.mjs','dictation-ui.mjs','bubble-voice-capture.mjs','bubble-voice-processor.mjs',
     'study-voice.mjs','bubble-voice-segments.mjs'],

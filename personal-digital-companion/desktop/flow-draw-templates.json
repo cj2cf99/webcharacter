@@ -1,0 +1,64 @@
+{
+  "image": {
+    "slots": [
+      {
+        "key": "subject",
+        "label": "主体",
+        "fallback": "a detailed anime-style female character with expressive eyes and natural posture"
+      },
+      {
+        "key": "scene",
+        "label": "场景",
+        "fallback": "a tranquil atmospheric background with rich depth and layered environmental details"
+      },
+      {
+        "key": "composition",
+        "label": "构图与机位",
+        "fallback": "medium shot, balanced rule-of-thirds framing, crisp focal subject with subtle depth of field"
+      },
+      {
+        "key": "lighting",
+        "label": "光影与氛围",
+        "fallback": "soft directional natural lighting, delicate rim light, harmonious color palette and gentle shadows"
+      },
+      {
+        "key": "style",
+        "label": "画风与质感",
+        "fallback": "high-detail painterly anime illustration, clean refined brushwork, rich textures"
+      }
+    ],
+    "refAnchor": "Strictly preserve the exact facial features, hairstyle, hair color, and distinctive outfit identity of the character in the reference image.",
+    "baselineSuffix": "Clean framing, coherent anatomy, sharp focus on subject, no watermark, no random text, no signature, no distorted limbs."
+  },
+  "video": {
+    "slots": [
+      {
+        "key": "opening",
+        "label": "起始画面与主体",
+        "fallback": "Starts on a clear medium shot of the main subject in a serene, richly detailed environment"
+      },
+      {
+        "key": "action",
+        "label": "动作演进",
+        "fallback": "The subject performs one smooth, continuous natural movement with subtle expression shift and gentle cloth motion"
+      },
+      {
+        "key": "camera",
+        "label": "镜头运动",
+        "fallback": "Slow, steady cinematic push-in camera movement with stable horizon and smooth framing"
+      },
+      {
+        "key": "atmosphere",
+        "label": "环境与光影动态",
+        "fallback": "Soft ambient breeze gently moves hair, foliage, and drifting light particles with consistent warm illumination"
+      },
+      {
+        "key": "consistency",
+        "label": "风格与连贯底线",
+        "fallback": "Consistent painterly anime aesthetic, stable character identity, fluid temporal continuity throughout a single unbroken shot"
+      }
+    ],
+    "refAnchor": "Keep the character appearance, face, hairstyle, and costume strictly consistent with the provided reference image across the entire clip.",
+    "baselineSuffix": "Single continuous shot without abrupt scene cuts, stable anatomy, smooth natural motion, no watermark, no on-screen text."
+  }
+}

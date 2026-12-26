@@ -182,7 +182,7 @@ const labels=items=>items.filter(item=>item.type!=='separator').map(item=>item.l
 assert.deepEqual(labels(tray.menu),['问绯月','今日任务','三地天气','本地复盘','X视频下载与管理','常用链接','阅读与学习','任务','动画生成器','桌宠动作','设置与维护']);
 assert.deepEqual(labels(tray.menu.find(item=>item.label==='X视频下载与管理').submenu),['登记下载','X视频管理']);
 assert.deepEqual(labels(tray.menu.find(item=>item.label==='常用链接').submenu),['应用链接设置','（暂无已登记链接）']);
-assert.deepEqual(labels(tray.menu.find(item=>item.label==='动画生成器').submenu),['切图校准','Gemini 生图','本地生图','GIF','语音制作','视频生成','抽卡']);
+assert.deepEqual(labels(tray.menu.find(item=>item.label==='动画生成器').submenu),['切图校准','Gemini 生图','本地生图','GIF','语音制作','视频生成','抽卡','Flow 抽卡','Flow 抽卡作品']);
 win.webContents.emit('context-menu');assert.equal(tray.openedMenu,tray.menu,'角色右键与托盘使用同一菜单');
 assert.deepEqual(labels(tray.menu.find(item=>item.label==='任务').submenu),['看绯月写日记','补写本机任务执行评价','绯月任务管理','中断任务与补传','任务日志']);
 const settingsLabels=labels(tray.menu.find(item=>item.label==='设置与维护').submenu);

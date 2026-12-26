@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN" class="fy-panel flow-draw-page">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; media-src 'self' file:; object-src 'none'; base-uri 'none'">
+<title>绯月 · Flow 抽卡</title>
+<link rel="stylesheet" href="feiyue-surface.css">
+<link rel="stylesheet" href="flow-draw.css">
+</head>
+<body>
+<header class="fy-titlebar">
+  <div class="fy-caption"><h1>Flow 抽卡</h1></div>
+  <button type="button" id="authBadge" class="auth-chip" title="查看或重新授权 Google Flow">🔑 检查中</button>
+  <button type="button" id="openGalleryBtn" class="fy-btn-mini" title="打开独立作品展示与分析页">🖼 作品页</button>
+</header>
+
+<section id="authBanner" class="auth-banner" role="alert" hidden>
+  <div class="auth-banner-text">
+    <strong>🔑 Google Flow 需要授权</strong>
+    <span id="authReason">登录进入 Flow 工作区后会自动恢复，无需重启绯月。</span>
+  </div>
+  <div class="auth-banner-actions">
+    <button type="button" id="loginBtn" class="primary">立即登录</button>
+    <button type="button" id="recheckBtn" title="重新检测授权状态">↻ 刷新</button>
+  </div>
+</section>
+
+<section id="pauseBanner" class="pause-banner" role="alert" hidden>
+  <span id="pauseText"></span>
+  <button type="button" id="resumeBtn">继续</button>
+</section>
+
+<main class="fy-scroll flow-body">
+  <section class="deck fy-card" data-tone="accent">
+    <div class="deck-main">
+      <button type="button" id="powerBtn" class="power-switch" role="switch" aria-checked="false" aria-label="闲时自主抽卡开关">
+        <span class="power-knob">🎨</span>
+      </button>
+      <div class="deck-info">
+        <div class="deck-title">
+          <strong id="stageText">空闲待命</strong>
+          <span id="busyDot" class="pulse-dot" hidden></span>
+        </div>
+        <div class="quota-row">
+          <span class="quota-pill" id="imgQuota" title="图片每滑动 60 分钟最多 1 次">🖼 图片：可用</span>
+          <span class="quota-pill" id="vidQuota" title="视频每个东京自然日最多 1 次">🎬 视频：0/1</span>
+        </div>
+      </div>
+    </div>
+    <div class="action-row">
+      <button type="button" id="drawImgBtn" class="act-btn">🖼 抽一张图</button>
+      <button type="button" id="drawVidBtn" class="act-btn">🎬 抽一段视频</button>
+      <button type="button" id="openFlowBtn" class="act-btn ghost" title="前台查看 Google Flow 工作区">🌐 Flow 窗口</button>
+    </div>
+  </section>
+
+  <section class="ref-card fy-card" data-tone="info">
+    <div class="ref-head">
+      <label class="ref-toggle">
+        <input type="checkbox" id="useRefCheck">
+        <span>附带绯月默认参考图</span>
+      </label>
+      <div class="ref-ops">
+        <button type="button" id="pickRefBtn" class="fy-btn-mini">选图</button>
+        <button type="button" id="clearRefBtn" class="fy-btn-mini ghost" hidden>移除</button>
+      </div>
+    </div>
+    <div class="ref-preview" id="refPreview" hidden>
+      <img id="refImg" alt="参考图预览">
+      <span id="refName" class="fy-meta"></span>
+    </div>
+  </section>
+
+  <section class="run-card fy-card" data-tone="muted">
+    <div class="fy-head">
+      <strong>最近一次执行回执</strong>
+      <span id="statsBrief" class="fy-meta">作品 0</span>
+    </div>
+    <div id="lastRunBox" class="last-run">暂无抽卡记录。开启开关后，绯月会在空闲时自主构思并经模板扩展 + Decisions 门控后生成。</div>
+  </section>
+</main>
+
+<p id="toast" class="fy-toast" role="status"></p>
+<script type="module" src="flow-draw-ui.mjs"></script>
+</body>
+</html>

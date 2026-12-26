@@ -1,3 +1,62 @@
+## 2026-12-26 绯月 Google Flow 自主抽卡与独立作品展示分析页
+
+状态为**已安装、独立常驻启动并验收通过，花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：将 Antigravity（agy）借助 Google Flow 作图与生视频的能力迁移到绯月，允许绯月结合自身想法自主抽卡；视频每日最多 1 次（东京自然日）、图片每小时最多 1 次；内容须经基础模板保证底线、过 AI 接口扩展 Prompt 并经 Gemini Decisions 完备性门控通过后才正式生成；授权与授权掉线时提供便捷重授权体验；新增独立菜单与作品展示分析页，完整记录提示词、生成时间与各路参数便于复现与分析。
+- **核心变更**：
+  - **模板与提示词门控**：新增 `desktop/flow-draw-templates.json`（图片/视频 5 槽位底线模板）与 `desktop/flow-draw-prompt.mjs`（绯月自主起念 + AI 扩展 + 本地底线补齐 + 复用 `tryGeminiDecisions` 三项指标门控，最多返修 1 次，Decisions 不可用保守放弃且不扣配额）。
+  - **核心调度与复现元数据**：新增 `desktop/flow-draw.mjs`（图片滑动 60 分钟 / 视频 JST 自然日限额、自动模式拒批 60 分钟退避、串行互斥与 `checking` 防重入、`authAlert` 防打扰、`resumeOn` 授权恢复、点数不足仅停视频、连续 2 次非登录失败暂停、完整 `items[]` 复现元数据筛选/搜索/分页/保留/回收站清理）。
+  - **独立会话驱动与便捷授权**：新增 `desktop/flow-draw-driver.mjs`（Electron `persist:google-flow` 独立持久化分区，不影响 `defaultSession` 离线拦截；去 `Electron` UA、域名白名单、无条件刷新探活与 10 秒轮询等待、授权窗自动每 2 秒检测恢复并收起、隐藏窗 `backgroundThrottling: false`、弹层内参数读取、提交前后错误计数增量、按字节魔数落盘真实图片扩展名）。
+  - **双窗口宿主与 UI**：新增 `desktop/flow-draw-host.mjs`、`desktop/flow-draw-preload.cjs`、控制窗 `desktop/flow-draw.{html,css}`/`flow-draw-ui.mjs`、独立作品展示分析页 `desktop/flow-gallery.{html,css}`/`flow-gallery-ui.mjs`（顶部统计归纳、类型/保留/模型/来源筛选、关键词搜索、每页 20 条、详情复现抽屉、一键复制 Prompt 与复现 JSON、确认后移入回收站）。
+  - **桌宠外壳与菜单接线**：修改 `desktop/shell.mjs`、`desktop/menu-layout.json`、`desktop/source-updates.mjs`（顶层热态区增动态 `flowAuth`「🔑 Flow 需重新授权」；「动画生成器」末尾增「🎨 Flow 抽卡」与「🖼 Flow 抽卡作品」；不影响既有 OpenAI `card-draw`）。
+- **数据库与配置兼容性**：纯代码发布，无业务库结构或数据变更（按规则跳过数据库备份）；本机新增 `<资料目录>/flow-draw/state.json` 与独立分区 `persist:google-flow`，自动抽卡开关默认关闭，不影响既有功能。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `6584e56`；第三方代码复审两轮通过（[R1 72 分](docs/reviews/FLOW_DRAW_CODE_REVIEW_2026-12-26.md) → [R2 86 分·有条件可上线](docs/reviews/FLOW_DRAW_CODE_REVIEW_2026-12-26_R2.md)，R2 发现的 N-01/N-02/N-04 已全部修清）及开发方三轮实现自审通过（[FLOW_DRAW_IMPL_SELF_AUDIT_2026-12-26.md](docs/reviews/FLOW_DRAW_IMPL_SELF_AUDIT_2026-12-26.md)）。
+- **涉及文件（15 个 `desktop/` 文件，其中修改 3 个、新增 12 个）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 待安装 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/shell.mjs` | `CF4A9DA9F5D4522E` | `857EDB87261814B1` |
+| `desktop/menu-layout.json` | `C725EF4B862BB913` | `F95383ABA6993734` |
+| `desktop/source-updates.mjs` | `1215133579AA72AA` | `F03168763E252ECD` |
+| `desktop/flow-draw-templates.json` | `(新增)` | `14FBD4AD76EFD1C8` |
+| `desktop/flow-draw-prompt.mjs` | `(新增)` | `3F3C8E4C8D181C4C` |
+| `desktop/flow-draw.mjs` | `(新增)` | `865F20F5CCA61E8E` |
+| `desktop/flow-draw-driver.mjs` | `(新增)` | `1B3B3347A7B41857` |
+| `desktop/flow-draw-host.mjs` | `(新增)` | `B1343929AA8BE99D` |
+| `desktop/flow-draw-preload.cjs` | `(新增)` | `A8B661E22C534D63` |
+| `desktop/flow-draw.html` | `(新增)` | `9A0FE976B9C29B3B` |
+| `desktop/flow-draw.css` | `(新增)` | `B53F56FD9E7C2A5B` |
+| `desktop/flow-draw-ui.mjs` | `(新增)` | `1B25E886211BB7DE` |
+| `desktop/flow-gallery.html` | `(新增)` | `8389B74B29BB518B` |
+| `desktop/flow-gallery.css` | `(新增)` | `2E78861398594DE3` |
+| `desktop/flow-gallery-ui.mjs` | `(新增)` | `8DBB8D6A70D8F0C3` |
+
+- **安装与重启步骤**：备份上述 3 个既有文件至 `G:\selftool\WebCharacter\work\feiyue-flow-draw-20261226\install-backup\desktop\` → 复制 15 个文件到正式安装目录并在正式目录同步 `output/desktop-bundle` 对应前端文件 → 退出旧绯月进程 → 等待 5 秒确认旧进程与 8765 端口释放 → 清除 `ELECTRON_RUN_AS_NODE` 并经 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk` → 独立命令复测新进程存活且 `GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **回退方案**：退出新实例、等待 5 秒后按 `install-backup` 覆盖回 3 个既有文件并移除 12 个新增文件，重启即可恢复；已生成的本机图片/视频与 `flow-draw` 目录不受影响。
+
+### 实测验证、未完成验证与风险
+
+- **已完成验证**：
+  - `node --check` 全部 6 个新 `.mjs` 模块：**PASS**
+  - 驱动 9 段 `executeJavaScript` 注入脚本 `new Function` 语法校验：**PASS（9/9）**
+  - `node --test --test-timeout=30000 "agent/tests/flow-draw.test.mjs"`：**7/7 通过**
+  - `node tools/build-desktop.mjs` & `node tools/test-desktop-shell.mjs`：**PASS**
+  - 隔离 Electron 自绘托盘菜单冷启动首击测试（`test-menu-first-show-electron.mjs`）：**`PASS flow` / `PASS flowgallery`**
+  - Electron 45.3.4 `persist:google-flow` 隔离访问 `https://flow.google.com/about` 并点击创建跳转 `accounts.google.com` 呈现邮箱输入框（`hasEmailInput: true`，`blocked: false`）。
+- **未完成验证（待安装后由用户真机确认）**：用户本人输入 Google 邮箱点击“下一步”后的二次校验；真实登录 Flow 工作区后的首次生图/生视频抓取落盘与参数核对（含 N-03 历史懒加载观察）；浅深色与 360 宽肉眼视觉验收。
+- **常驻启动验收（2026-12-26 15:08 JST）**：已备份既有 3 个文件至 `G:\selftool\WebCharacter\work\feiyue-flow-draw-20261226\install-backup\desktop\`，覆盖安装 15 个 `desktop/` 文件与 6 个 `output/desktop-bundle/` 前端文件；退出旧主进程（PID `31580`）并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 经 `explorer.exe` 拉起正式安装实例；独立命令复测新主进程 **PID `19384`** 存活（启动时间 `2026-12-26 15:08:29 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队待回执）**：核对线上基线修订 `291`，将变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `46ba957495775baa203d7380f8a05a365ec76c4e`，未 push 主站），并于 `2026-12-26 15:09:21 JST` 向重启后的绯月 `POST /v1/batches` 入队成功（`HTTP 202`）：
+  - 批次编号：`feiyue-flow-draw-20261226`
+  - 确认摘要：`94ae5e242135de03e96a5be5b2d63fc9586d4f456858f0547948769c4bb9194d`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，版本 `37.0 → 37.1`。
+
+---
+
 ## 2026-12-26 绯月此刻所想忙时改为后台提醒分享或念叨
 
 状态为已安装、独立常驻启动并验收通过，花园登记已入队待回执。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

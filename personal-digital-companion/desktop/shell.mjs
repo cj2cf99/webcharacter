@@ -16,6 +16,7 @@ import {createThoughtOverlay} from './thought-overlay.mjs';
 import {createPanelWindow} from './panel-window.mjs';
 import {attachKnowledge} from './knowledge-host.mjs';
 import {attachCardDraw} from './card-draw-host.mjs';
+import {attachFlowDraw} from './flow-draw-host.mjs';
 import {attachSettings} from './settings-host.mjs';
 import {watchFileChanges,setLiveWarningLog,warnLiveUpdate} from './live-files.mjs';
 import {menuTemplate} from './menu-layout.mjs';
@@ -437,8 +438,10 @@ export async function startDesktop(electron,options={}){
   };
   const newsPanel=attachNewsPanel(electron,{root,bundle,checks,model:localModel,compile:compileNews});
   const study=attachStudy(electron,{root,bundle,profile,model:localModel,connection:options.studyConnection,onForeground:interruptMemory});
+  let notifyPendingChanged=()=>{};
   const knowledge=attachKnowledge(electron,{profile,root,bundle,model:localModel,researchModel:wrapBackgroundModel(localModel),enabled:!options.benchmark,
     search:options.knowledgeSearch,
+    onPendingChanged:()=>notifyPendingChanged(),
     onDraftSettled:(draftId,cardId)=>{
       for(const id of nags?.resolveResearch(draftId)??[])screenQuestion.settleKnowledgeQuestion(id,cardId);
     },
@@ -461,6 +464,29 @@ export async function startDesktop(electron,options={}){
       cardResultTimer.unref?.();
       syncActivity();
     }});
+  const flowDraw=attachFlowDraw(electron,{root,bundle,profile,enabled:!options.benchmark,log:tasks.traffic?.write,
+    pictureRoot:options.flowPictureRoot??(options.profile?resolve(options.profile,'flow-draw-pictures'):undefined),
+    askAi:({input,instruction,schema,signal,purpose})=>{
+      if(!localModel?.memory)throw Error('绯月 AI 通道暂不可用');
+      return localModel.memory(input,instruction,schema,signal,{name:'flow-draw',version:'1',purpose});
+    },
+    readContext:()=>{
+      const today=tokyoDate(Date.now()),yesterday=tokyoDate(Date.now()-86400000);
+      const diaryPages=[...(diary?.pages?.(today)??[]),...(diary?.pages?.(yesterday)??[])]
+        .slice(0,4).map(p=>stripNewsDiaryBlocks(p.body)).filter(Boolean);
+      const thoughts=(diary?.nags?.()??[]).filter(n=>!n.localOnly).slice(0,4).map(n=>n.title).filter(Boolean);
+      return {mood:emotion?.expression?.()?.word??'平静',diary:diaryPages,thoughts};
+    },
+    isIdle:()=>!quitPending&&!work&&!privateChat?.active&&!localPool?.active&&!transcription?.busy&&!fullscreen.size,
+    onAuthChange:()=>{if(tray&&!cleaned)menu();},
+    onNotice:stage=>{
+      cardResult={title:'Flow 抽卡',stage};
+      clearTimeout(cardResultTimer);
+      cardResultTimer=setTimeout(()=>{cardResult=null;syncActivity();},8000);
+      cardResultTimer.unref?.();
+      syncActivity();
+    },
+    overrides:options.flowDrawOverrides});
   const serverTask=createServerTaskCommand({profile,tasks,localModel,interactionWork,dialog:messages,knowledge});
   const desktopVision=options.vision??createVision(desktopModelPath(app,root));
   const upgradeVision=options.upgradeVision;
@@ -473,14 +499,31 @@ export async function startDesktop(electron,options={}){
     }});
   const questionKinds={audit:'手记质问',diary:'悬念',paylog:'消费记录',nag:'念叨',topic:'专题确认',curiosity:'此刻所想'};
   async function resumeQuestion(id){
+    if(typeof id==='string'&&id.startsWith('knowledge-draft:')){
+      await knowledge.open({id:id.slice('knowledge-draft:'.length),isGroup:true});
+      return '';
+    }
     if(privateChat?.active?.id===id){privateChat.focus();return '';}
     if(privateChat?.waiting?.id===id)return (await privateChat.accept(id)).error??'';
     if(!win.isVisible())show();
     return memoryJob('nag',reminderStartup.signal,true,undefined,id);
   }
   function pendingQuestions(withCitations=false){
-    const questions=nags?.pendingQuestions().map(n=>({id:n.id,title:n.next||n.title,status:n.status,kind:questionKinds[n.source],
-      citation:withCitations?diary.questionCitation(n):undefined}))??[];
+    const activeNags=nags?.pendingQuestions()??[];
+    const questions=activeNags.map(n=>({id:n.id,title:n.next||n.title,status:n.status,kind:questionKinds[n.source],
+      citation:withCitations?diary.questionCitation(n):undefined}));
+    const nagDraftIds=new Set(activeNags.map(n=>n.knowledgeDraft).filter(Boolean));
+    for(const draft of knowledge?.pendingDrafts?.()??[]){
+      if(nagDraftIds.has(draft.id))continue;
+      questions.push({
+        id:'knowledge-draft:'+draft.id,
+        draftId:draft.id,
+        knowledgeDraftPending:true,
+        title:draft.title,
+        kind:draft.kind==='negative'?'知识库 · 负向待确认':'知识库 · 待确认',
+        status:draft.count?`待确认 · ${draft.count} 次`:'待核对',
+      });
+    }
     const special=privateChat?.waiting??privateChat?.active;
     if(special){
       const active=!privateChat.waiting;
@@ -547,6 +590,7 @@ export async function startDesktop(electron,options={}){
     memory,vision:desktopVision,fallbackVision:isBandaoVisionConfigured()?cloudVision():undefined,
     readTasks:memory?.readTasks??tasks.executor?.review.read,
     readTraffic:tasks.traffic?.readPage,readDeepSeekStep:tasks.traffic?.readDeepSeekStep,client:options.screenQuestionClient,requestRestart,localModel,interactionWork,upgradeVision,log:tasks.traffic?.write});
+  notifyPendingChanged=()=>{if(!cleaned&&!win.isDestroyed()){screenQuestion.notifyPending();if(tray)menu();}};
   const weather=attachWeather(electron,{profile,bundle,root,service:options.weather,request:tasks.weatherRequest,background:!options.benchmark,recordCheck:checks.record,checks});
   const reminderReview=tasks.reminderReview?attachReminderReview(electron,{bundle,root,flow:tasks.reminderReview}):null;
   const taskInbox=tasks.taskInbox||transcription?attachTaskInbox(electron,{bundle,root,flow:{...tasks.taskInbox,
@@ -1195,6 +1239,9 @@ export async function startDesktop(electron,options={}){
       voiceStudio:{click:()=>openVoiceStudio()},
       videoStudio:{click:()=>openVideoStudio()},
       cardDraw:{click:()=>taskNotice(cardDraw.open())},
+      flowDraw:{click:()=>taskNotice(flowDraw.openControl())},
+      flowGallery:{click:()=>taskNotice(flowDraw.openGallery())},
+      flowAuth:flowDraw.authAlert&&{click:()=>taskNotice(flowDraw.openAuth())},
       xVideoAdd:{click:()=>openXVideo(xVideo.openQuick)},
       xVideoManage:{click:()=>openXVideo(()=>xVideo.openManage())},
       notices:menuUnread>0&&{label:'提醒（'+menuUnread+' 条未读）',click:()=>taskNotice(screenQuestion.openReview('notices'))},
@@ -1298,6 +1345,7 @@ export async function startDesktop(electron,options={}){
     for(const [page,panel] of [['index.html',win],['thought.html',thoughtOverlay.panel],['settings.html',pcSettings.panel],['weather.html',weather.panel],
       ['conversation.html',screenQuestion.details],['reminder-review.html',reminderReview?.panel],['poll-settings.html',pollSettings.panel],['quick-links.html',quickLinks.panel],
       ['task-inbox.html',taskInbox?.panel],['news-panel.html',newsPanel.panel],['study.html',study.panel],['knowledge.html',knowledge.panel],['card-draw.html',cardDraw.panel],
+      ['flow-draw.html',flowDraw.controlPanel],['flow-gallery.html',flowDraw.galleryPanel],
       ['screen-question.html',screenQuestion.panel],['registration-review.html',screenQuestion.inquiryPanel],['sound-settings.html',settingsWindow],
       ['x-video-quick.html',xVideo.quickPanel],['x-video.html',xVideo.managePanel],
       ...(messages.panels??[]).map(panel=>['message-box.html',panel])]){
@@ -1353,7 +1401,7 @@ export async function startDesktop(electron,options={}){
     taskInbox?.close();
     weather.close();
     knowledge.close();
-    clearTimeout(cardResultTimer);clearTimeout(knowledgeResultTimer);cardDraw.close();
+    clearTimeout(cardResultTimer);clearTimeout(knowledgeResultTimer);cardDraw.close();flowDraw.close();
     movement=null;ipcMain.removeListener('pc:runtime',onMovementRuntime);pcSettings.close();
     stopPoll();ipcMain.removeListener('desktop:sound-ready',soundReady);ipcMain.removeListener('desktop:sound-change',soundChange);ipcMain.removeListener('desktop:sound-preview',soundPreview);
     if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();
@@ -1506,7 +1554,7 @@ export async function startDesktop(electron,options={}){
   const remindersReady=waitForStartupReminders(reminderStartup.signal);
   if(!options.benchmark)checks.start();
   taskNotice(tasks.startup(remindersReady));
-  return {win,show,hide,moveTo,thoughtOverlay,attachment,startAttachment,stopPoll,setWork,pcSettings,tasks,screenQuestion,weather,localModel,transcription,study,knowledge,cardDraw,
+  return {win,show,hide,moveTo,thoughtOverlay,attachment,startAttachment,stopPoll,setWork,pcSettings,tasks,screenQuestion,weather,localModel,transcription,study,knowledge,cardDraw,flowDraw,
     xVideo,
     get localAPIAddress(){return localREST?.address??null;},getStats:()=>({pointerMessages,visible:win.isVisible(),ready:previousReady})};
 }

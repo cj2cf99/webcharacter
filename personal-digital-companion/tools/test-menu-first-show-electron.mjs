@@ -18,6 +18,8 @@ const cases={
   question:['','问绯月','screen-question.html'],
   message:['设置与维护','云端连接','message-box.html'],
   card:['动画生成器','抽卡','card-draw.html'],
+  flow:['动画生成器','Flow 抽卡','flow-draw.html'],
+  flowgallery:['动画生成器','Flow 抽卡作品','flow-gallery.html'],
   xadd:['X视频下载与管理','登记下载','x-video-quick.html'],
   xmanage:['X视频下载与管理','X视频管理','x-video.html'],
   menu:['','','menu.html'],
@@ -39,6 +41,7 @@ class TestTray{
 const preload={
   poll:'poll-settings-preload.cjs',pending:'conversation-preload.cjs',inbox:'task-inbox-preload.cjs',settings:'preload.cjs',
   question:'screen-question-preload.cjs',message:'message-box-preload.cjs',menu:'menu-preload.cjs',card:'card-draw-preload.cjs',
+  flow:'flow-draw-preload.cjs',flowgallery:'flow-draw-preload.cjs',
   xadd:'x-video-preload.cjs',xmanage:'x-video-preload.cjs',
 };
 let created=0,loads=0,shows=0,window;

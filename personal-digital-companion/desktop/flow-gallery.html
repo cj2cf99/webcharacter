@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN" class="fy-panel flow-gallery-page">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; media-src 'self' file:; object-src 'none'; base-uri 'none'">
+<title>绯月 · Flow 抽卡作品</title>
+<link rel="stylesheet" href="feiyue-surface.css">
+<link rel="stylesheet" href="flow-gallery.css">
+</head>
+<body>
+<header class="fy-titlebar">
+  <div class="fy-caption"><h1>Flow 抽卡作品</h1></div>
+  <div class="stat-pills" id="statPills">
+    <span class="stat-pill" id="stTotal">共 0</span>
+    <span class="stat-pill" id="stImg">图 0</span>
+    <span class="stat-pill" id="stVid">视频 0</span>
+    <span class="stat-pill ok" id="stKeep">留 0</span>
+  </div>
+  <button type="button" id="openControlBtn" class="fy-btn-mini" title="打开 Flow 抽卡控制窗">🎨 控制</button>
+</header>
+
+<nav class="fy-bar filter-bar" aria-label="作品筛选与搜索">
+  <div class="fy-seg" role="tablist" id="kindTabs">
+    <button type="button" role="tab" data-kind="all" data-icon="✨" aria-selected="true"><span>全部</span></button>
+    <button type="button" role="tab" data-kind="image" data-icon="🖼" aria-selected="false"><span>图片</span></button>
+    <button type="button" role="tab" data-kind="video" data-icon="🎬" aria-selected="false"><span>视频</span></button>
+  </div>
+  <select id="keepFilter" aria-label="保留筛选">
+    <option value="all">全部状态</option>
+    <option value="kept">已保留</option>
+    <option value="unkept">未保留</option>
+  </select>
+  <select id="modelFilter" aria-label="模型筛选">
+    <option value="">全部模型</option>
+  </select>
+  <select id="sourceFilter" aria-label="触发来源筛选">
+    <option value="all">全部来源</option>
+    <option value="auto">自主闲时</option>
+    <option value="manual">手动触发</option>
+  </select>
+  <input type="search" id="searchInput" class="search-box" placeholder="搜想法、提示词、参数…" aria-label="搜索作品">
+</nav>
+
+<main class="fy-scroll gallery-main">
+  <div id="emptyBox" class="empty-box" hidden>
+    <div class="empty-moon">🌙</div>
+    <p id="emptyText">还没有符合条件的 Flow 抽卡作品</p>
+  </div>
+  <ul id="grid" class="gallery-grid"></ul>
+</main>
+
+<footer class="fy-foot gallery-foot">
+  <div class="pager">
+    <button type="button" id="prevBtn" disabled>上一页</button>
+    <span id="pageInfo" class="fy-meta">1 / 1</span>
+    <button type="button" id="nextBtn" disabled>下一页</button>
+  </div>
+  <button type="button" id="cleanBtn" class="clean-btn" disabled>🧹 清理未保留 <b id="unkeptNum">0</b></button>
+</footer>
+
+<dialog id="detailDialog" class="detail-dialog">
+  <div class="detail-wrap">
+    <header class="detail-head">
+      <div class="detail-title-group">
+        <strong id="dTitle">作品详情</strong>
+        <span id="dTime" class="fy-meta"></span>
+      </div>
+      <div class="detail-head-ops">
+        <button type="button" id="dKeepBtn" class="fy-btn-mini">☆ 保留</button>
+        <button type="button" id="dCloseBtn" class="fy-icon" aria-label="关闭">✕</button>
+      </div>
+    </header>
+    <div class="detail-body">
+      <div class="detail-media" id="dMedia"></div>
+      <div class="detail-meta">
+        <section class="meta-block">
+          <div class="meta-head">
+            <strong>💭 绯月的想法</strong>
+            <span id="dMoodSource" class="fy-meta"></span>
+          </div>
+          <p id="dIdea" class="idea-full"></p>
+        </section>
+
+        <section class="meta-block">
+          <div class="meta-head">
+            <strong>📝 最终提示词</strong>
+            <button type="button" id="copyPromptBtn" class="fy-btn-mini">📋 复制 Prompt</button>
+          </div>
+          <pre id="dPrompt" class="prompt-box"></pre>
+        </section>
+
+        <section class="meta-block">
+          <div class="meta-head">
+            <strong>🛡 Decisions 门控分析</strong>
+            <span id="dRevised" class="fy-meta"></span>
+          </div>
+          <div id="dDecisions" class="chip-row"></div>
+        </section>
+
+        <section class="meta-block">
+          <div class="meta-head">
+            <strong>⚙ Flow 各路复现参数</strong>
+            <button type="button" id="copyJsonBtn" class="fy-btn-mini">📋 复制复现 JSON</button>
+          </div>
+          <dl id="dParams" class="param-grid"></dl>
+        </section>
+
+        <details class="meta-block slots-details">
+          <summary>📐 基础模板 5 槽位明细</summary>
+          <dl id="dSlots" class="slots-dl"></dl>
+        </details>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="confirmDialog" class="confirm-dialog">
+  <form method="dialog">
+    <h3>🧹 清理未保留作品</h3>
+    <p id="confirmText" class="fy-meta"></p>
+    <menu>
+      <button type="button" id="confirmCancel">取消</button>
+      <button type="submit" value="ok" class="danger">移入回收站</button>
+    </menu>
+  </form>
+</dialog>
+
+<p id="toast" class="fy-toast" role="status"></p>
+<script type="module" src="flow-gallery-ui.mjs"></script>
+</body>
+</html>

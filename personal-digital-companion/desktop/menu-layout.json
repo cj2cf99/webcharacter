@@ -3,6 +3,7 @@
   {"action":"privateChat","tone":"hot"},
   {"action":"notices","icon":"🔔","tone":"hot"},
   {"action":"pendingCheck","label":"提醒检查 · 待执行","icon":"⏱","tone":"hot"},
+  {"action":"flowAuth","label":"Flow 需重新授权","icon":"🔑","tone":"hot"},
   {"action":"continueNag","label":"待确认","icon":"💭","tone":"hot"},
   {"action":"today","label":"今日任务","icon":"📋"},
   {"action":"weather","label":"三地天气","icon":"⛅"},
@@ -35,7 +36,9 @@
     "-",
     {"action":"voiceStudio","label":"语音制作","icon":"🎙"},
     {"action":"videoStudio","label":"视频生成","icon":"🎬"},
-    {"action":"cardDraw","label":"抽卡","icon":"🎴"}
+    {"action":"cardDraw","label":"抽卡","icon":"🎴"},
+    {"action":"flowDraw","label":"Flow 抽卡","icon":"🎨"},
+    {"action":"flowGallery","label":"Flow 抽卡作品","icon":"🖼"}
   ]},
   {"label":"桌宠动作","icon":"🎀","items":[
     {"action":"visibility","icon":"👁"},
