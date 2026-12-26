@@ -1,3 +1,38 @@
+## 2026-12-26 绯月念叨轮询优先级调整与润色后手记新闻段过滤
+
+状态为已安装、独立常驻启动并验收通过（本次用户明确跳过花园登记）。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：排查近期几乎没有生成正常念叨的原因并完成调整与正式版更新（跳过花园登记）。
+- **根因**：`poll()` 将日常知识自主查证 `learnInIdle(signal, false)` 置于日常念叨候选 `candidates(signal)` 之前，且 `stripNewsDiaryBlocks(body)` 仅过滤 `【热点新闻】` 前缀，未覆盖润色后以「昨天看到几条热点新闻 / 早上看资讯 / 昨儿看新闻 / 今天翻新闻」等开头的新闻叙述段，导致新闻词条漏入 `news=false` 通道并持续截胡正常念叨。
+- **核心变更**：
+  - `desktop/personality-nags.mjs`：`poll()` 优先级调整为「日常主动询问候选 → 日常知识自主查证 → 少量新闻自主查证 → 情绪主动决策」，避免知识研究饿死日常念叨。
+  - `desktop/personality-diary.mjs`：`stripNewsDiaryBlocks(body)` 增加 `narratedNewsBlock` 规则，同步剔除润色后的新闻叙述段。
+  - `agent/tests/knowledge-library.test.mjs`：新增「有日常念叨候选时，日常知识自主查证不截胡，无候选时才执行」回归测试。
+
+### 基线、差异清单与回退方案
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `49d9b3b`；纯代码发布，无数据库结构或业务数据变更，跳过数据库备份。
+- **涉及文件（2 个 `desktop/*.mjs`）**：
+
+| 安装路径 | 安装前 SHA-256 前 16 位 | 安装后 SHA-256 前 16 位 |
+| --- | --- | --- |
+| `desktop/personality-nags.mjs` | `665DD89063366423` | `7746509A1A35C952` |
+| `desktop/personality-diary.mjs` | `E701E135CD26EEC9` | `FC918311DB90E0C6` |
+
+- **回退方案**：安装前原文件已备份至 `G:\selftool\WebCharacter\work\feiyue-nag-priority-20261226\install-backup\desktop\`。若异常，退出新实例、等待 5 秒后按备份反向覆盖并重新启动即可。
+
+### 实测验证与验收结果
+
+- `node --check` 语法检查 2 个安装目标文件均通过（退出码 0）。
+- 屏蔽 `decisions-api-free` 运行定向回归测试（`agent/tests/knowledge-library.test.mjs` 与 `agent/tests/diary-audit.test.mjs` 共 4 项）：**4/4 全部通过**（`395ms`）。
+- 使用正式版 `2026-12-19` 至 `2026-12-26` 共 8 篇真实手记验证 `stripNewsDiaryBlocks`，7 段润色后的新闻段落全部精准剔除，日常与工作段落零误伤。
+- **常驻启动验收（2026-12-26 13:21 JST）**：旧进程（PID `24368` 等）退出并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 并经 `explorer.exe` 拉起 `C:\Users\asura\Desktop\绯月桌宠.lnk`；下一条独立命令复测新主进程 **PID `29048`** 存活（启动时间 `2026-12-26 13:20:59 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记**：按用户本次明确要求跳过。
+
+---
+
 ## 2026-12-25 绯月新闻自主查证收紧、去追问与防连续选题
 
 状态为已安装、独立常驻启动并验收通过，花园登记已提交。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

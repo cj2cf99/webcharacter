@@ -383,8 +383,6 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
       progress({stage:'核对待续事项'});
       try{await store.refresh?.(signal);}catch{signal.throwIfAborted();}
       if(pendingQuestions().length>=pendingLimit)return {detail:remind()};
-      const learned=await learnInIdle(signal,false);
-      if(learned)return learned;
       let pool=[];
       try{pool=await candidates(signal);}catch(error){signal.throwIfAborted();if(!initiative&&!pending())throw error;}
       const candidate=pickCandidate(pool);
@@ -407,6 +405,8 @@ export function createPersonalityNags({store,emotion,initiative,show,idle,canCon
           }
         }
       }
+      const learned=await learnInIdle(signal,false);
+      if(learned)return learned;
       const newsLearned=await learnInIdle(signal,true);
       if(newsLearned)return newsLearned;
       if(pending())return {detail:remind()};

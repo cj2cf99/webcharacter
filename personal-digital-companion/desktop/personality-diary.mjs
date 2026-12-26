@@ -13,8 +13,10 @@ import {appendDiaryBody,diaryThreadLimit,emptyDiaryBody} from '../agent/assistan
 import {diaryImpression,diaryImpressionPrompt,splitDiaryRecords} from './diary-narration.mjs';
 import {tryGeminiDecisions} from './ai-gateway.mjs';
 
+const narratedNewsBlock=/^\s*(?:(?:今|昨|前|当|近|这|那)?(?:天|日|早|晚|儿|几天|两天)?|\d{1,2}月\d{1,2}日(?:[和与到至-]\d{1,2}日?)?)?\s*(?:早上|上午|中午|下午|晚上|清晨|凌晨)?\s*(?:看到几条|看了几条|刷到的|刷到几条|看到|看了|翻到|翻|看|刷到)\s*(?:热点新闻|新闻|资讯)/u;
+
 export function stripNewsDiaryBlocks(body){
-  return String(body??'').split(/\n\s*\n/u).filter(block=>!/^\s*【热点新闻】/u.test(block)).join('\n\n').trim();
+  return String(body??'').split(/\n\s*\n/u).filter(block=>!/^\s*【热点新闻】/u.test(block)&&!narratedNewsBlock.test(block)).join('\n\n').trim();
 }
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const schema=names=>({type:'object',properties:Object.fromEntries(names.map(k=>[k,{type:'string'}])),required:names,additionalProperties:false});

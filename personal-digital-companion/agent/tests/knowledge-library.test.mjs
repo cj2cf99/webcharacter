@@ -879,3 +879,45 @@ test('上一条为新闻来源时，跨日也不能连续使用新闻素材，�
   assert.equal((await research.run({term:'日常概念',news:false})).state,'saved');
   assert.equal((await research.run({term:'新闻新词',news:true})).state,'pending');
 });
+
+test('有日常念叨候选时，日常知识自主查证不截胡，无候选时才执行',async t=>{
+  const {store}=fixture(t).profile('daily-nag-first');
+  let discoverCalls=0;
+  const research=createKnowledgeResearch({
+    store,
+    inspect:async()=>({state:'continue'}),
+    search:async()=>({sources:[meatSource]}),
+    model:{memory:async(_payload,_inst,_schema,_sig,meta)=>{
+      if(meta.stage==='筛选待查概念'){
+        discoverCalls++;
+        return {term:'肉肉',question:'日常里的肉肉指什么？'};
+      }
+      return meat();
+    }}
+  });
+  const nags=[];
+  const nagStore={
+    nags:()=>nags,
+    saveNag(){},
+    syncNags:async()=>{},
+    pages:()=>[],
+    api:async()=>({records:[],complete:true}),
+    queueQuestion:n=>{nags.push(n);return true;},
+  };
+  const engine=createPersonalityNags({
+    store:nagStore,
+    idle:()=>true,
+    knowledge:{research,inspect:async()=>({state:'continue'})},
+    researchRecords:async news=>news?[]:['今天聊到肉肉的养护'],
+  });
+  t.after(()=>engine.close());
+  nags.push({id:'nag-daily-1',source:'diary',source_id:'2026-12-26.1/1',title:'旧事项',status:'回合结束',
+    remaining:'这件事后续定了吗？',talk:[{who:'绯月',text:'之前聊过。'},{who:'你',text:'稍后看。'}]});
+  const first=await engine.poll(new AbortController().signal);
+  assert.equal(first.detail,'已新增 1 个待确认问题');
+  assert.equal(discoverCalls,0,'有日常念叨候选时日常知识研究不截胡');
+  nags.length=0;
+  const second=await engine.poll(new AbortController().signal);
+  assert.match(second.detail,/已收录通论/);
+  assert.equal(discoverCalls,1);
+});
