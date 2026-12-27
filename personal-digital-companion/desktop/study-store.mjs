@@ -77,7 +77,7 @@ export function createStudyStore(profile,clock=at,safeStorage){
     session.id,encode(session.bank_name??'知序正式考试'),session.started_at??null,session.finished_at??null);
   if(needsFormalHistory)transaction(()=>{
     db.exec('CREATE TABLE formal_history (id TEXT PRIMARY KEY,title BLOB NOT NULL,started INTEGER,finished INTEGER)');
-    for(const row of sql("SELECT body FROM relay WHERE id NOT IN ('identity','latest','create')").all()){
+    for(const row of sql("SELECT body FROM relay WHERE id NOT IN ('identity','latest','create','local-sync')").all()){
       const session=read(row)?.session;
       if(session?.status==='completed')indexFormal(session);
     }
@@ -198,11 +198,46 @@ export function createStudyStore(profile,clock=at,safeStorage){
     return {materials,
       active:sql("SELECT id,title,mode,status,started FROM sessions WHERE status<>'completed' ORDER BY started DESC LIMIT 10").all().map(titleOf)};
   }
+  function localSyncMap(){
+    const row=read(sql("SELECT body FROM relay WHERE id='local-sync'").get());
+    return row&&typeof row==='object'?row:{};
+  }
+  function localSyncPayloads(){
+    const synced=localSyncMap();
+    const rows=sql(`SELECT id,mode,started,finished,body FROM sessions
+      WHERE status='completed' AND mode IN ('practice','exam','strength-exam')
+      ORDER BY finished ASC,rowid ASC`).all();
+    const out=[];
+    for(const row of rows){
+      if(Object.hasOwn(synced,row.id))continue;
+      const s=read(row);
+      let bankId=null;
+      try{
+        const parts=JSON.parse(s.material);
+        if(Array.isArray(parts)&&parts[0]==='bank'&&typeof parts[1]==='string'&&parts[1].trim())bankId=parts[1];
+      }catch{}
+      const items=[];
+      for(const item of s.items??[]){
+        const questionId=studyServerQuestion(item.question?.base);
+        if(!questionId||!Array.isArray(item.answer)||!item.answer.length)continue;
+        items.push({question_id:questionId,selected_ids:item.answer,flagged:Boolean(item.flag),note:typeof item.note==='string'?item.note:''});
+      }
+      out.push({id:s.id,bankId,startedAt:s.created??row.started,finishedAt:s.finished??row.finished,reason:s.reason==='timeout'?'timeout':'manual',items});
+    }
+    return out;
+  }
+  function markLocalSynced(id,info){
+    const map=localSyncMap();
+    map[id]=info;
+    relaySet('local-sync',map);
+  }
+  const localSyncPendingIds=()=>localSyncPayloads().filter(entry=>entry.bankId&&entry.items.length>0).map(entry=>entry.id);
   function history(offset=0){
+    const pending=new Set(localSyncPendingIds());
     return sql(`SELECT id,title,mode,status,started,finished FROM sessions WHERE status='completed'
       UNION ALL SELECT id,title,'formal','completed',started,finished FROM formal_history
       ORDER BY finished DESC,id DESC LIMIT 10 OFFSET ?`)
-      .all(Number.isSafeInteger(offset)&&offset>=0?offset:0).map(titleOf);
+      .all(Number.isSafeInteger(offset)&&offset>=0?offset:0).map(row=>({...titleOf(row),pendingSync:pending.has(row.id)}));
   }
   const historyCount=()=>sql(`SELECT (SELECT COUNT(*) FROM sessions WHERE status='completed')+
     (SELECT COUNT(*) FROM formal_history) AS total`).get().total;
@@ -488,6 +523,7 @@ export function createStudyStore(profile,clock=at,safeStorage){
     scriptOptions:(id,index)=>verificationQuestions(findSession(id),index).map(({question:q})=>({id:q.id,label:q.intent||q.stem})),
     relayGet:id=>read(sql('SELECT body FROM relay WHERE id=?').get(id)),
     relaySet,formalReceipt,formalRetry,
+    localSyncPayloads,markLocalSynced,localSyncPendingIds,
     isDoubt,setDoubt,
     close:()=>db.close()};
 }

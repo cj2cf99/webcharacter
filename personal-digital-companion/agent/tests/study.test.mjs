@@ -454,3 +454,46 @@ test('题干翻译按 AWS 考题背景调用模型并校验中文结果',async()
   await assert.rejects(translateStudyQuestion(stem,null),/未就绪/u);
   await assert.rejects(translateStudyQuestion(stem,{memory:async()=>({translation:'English only'})}),/未取得可用中文译文/u);
 });
+
+test('本地题库练习单向上报：只传已作答知序题、断网保留待同步、补传后幂等清零',async t=>{
+  const f=fixture(t);
+  const bank=bankMaterial({bank_id:'bank-aws',questions:[
+    question('q1',{bank_id:'bank-aws'}),
+    question('q2',{bank_id:'bank-aws'}),
+  ]});
+  const lang=languageMaterial(script('sync-skip'));
+  f.store.cache([bank,lang]);
+  const s=f.store.create(bank.id,{mode:'practice',count:2});
+  f.store.operate(s.id,'answer',{index:0,value:['y']});
+  f.store.operate(s.id,'finish');
+  const langSession=f.store.create(lang.id,{mode:'script'});
+  f.store.operate(langSession.id,'answer',{index:0,value:lang.turns[0].answer});
+  f.store.operate(langSession.id,'finish');
+  const before=f.store.history();
+  assert.equal(before.find(row=>row.id===s.id).pendingSync,true);
+  assert.equal(before.find(row=>row.id===langSession.id).pendingSync,false);
+  let online=false;
+  const requests=[];
+  const relay=createStudyRelay(f.store,async()=>({request:async(path,opts)=>{
+    if(!online)throw Error('network down');
+    requests.push({path,method:opts.method,key:opts.headers['Idempotency-Key'],body:JSON.parse(opts.body)});
+    return Response.json({synced:true,session_id:'remote-1',count:1,correct_count:0,skipped:0},{status:201});
+  }}));
+  const failed=await relay.syncLocal();
+  assert.equal(failed.synced,0);
+  assert.equal(failed.pending,1);
+  assert.match(failed.error,/network down/u);
+  online=true;
+  const ok=await relay.syncLocal();
+  assert.deepEqual(ok,{synced:1,pending:0,error:null});
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].path,'/api/study/v1/sessions/local');
+  assert.equal(requests[0].key,'local-sync:'+s.id);
+  assert.equal(requests[0].body.bank_id,'bank-aws');
+  assert.equal(requests[0].body.items.length,1);
+  assert.deepEqual(requests[0].body.items[0].selected_ids,['y']);
+  const second=await relay.syncLocal();
+  assert.deepEqual(second,{synced:0,pending:0,error:null});
+  assert.equal(requests.length,1);
+  assert.equal(f.store.history().find(row=>row.id===s.id).pendingSync,false);
+});

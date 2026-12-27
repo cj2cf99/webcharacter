@@ -347,5 +347,36 @@ export function createStudyRelay(store,connect,{clock=Date.now,fetchImage}={}){
     store.relaySet(id,row);
     return saved;
   }
-  return {catalog,catalogPage,download,open,view,refresh,draft,resolveDraft,send,comments,comment,reflect,latest:()=>record('latest')?.id};
+  let syncing=null;
+  async function syncLocal(){
+    if(syncing)return syncing;
+    syncing=(async()=>{
+      let synced=0,error=null;
+      for(const item of store.localSyncPayloads()){
+        if(!item.bankId||!item.items.length){
+          store.markLocalSynced(item.id,{status:'skipped',at:clock()});
+          continue;
+        }
+        try{
+          const res=await request(prefix+'/sessions/local',{
+            method:'POST',
+            key:'local-sync:'+item.id,
+            body:{bank_id:item.bankId,started_at:item.startedAt,finished_at:item.finishedAt,reason:item.reason,items:item.items},
+          });
+          store.markLocalSynced(item.id,{status:res.synced?'synced':'skipped',remoteId:res.session_id??null,count:res.count??0,at:clock()});
+          if(res.synced)synced++;
+        }catch(err){
+          if(err.status===404){
+            store.markLocalSynced(item.id,{status:'skipped',reason:'not_found',at:clock()});
+            continue;
+          }
+          error=err.message;
+          break;
+        }
+      }
+      return {synced,pending:store.localSyncPendingIds().length,error};
+    })().finally(()=>{syncing=null;});
+    return syncing;
+  }
+  return {catalog,catalogPage,download,open,view,refresh,draft,resolveDraft,send,comments,comment,reflect,syncLocal,latest:()=>record('latest')?.id};
 }

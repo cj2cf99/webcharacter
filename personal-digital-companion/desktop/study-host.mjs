@@ -57,6 +57,11 @@ export function attachStudy(electron,{root,bundle,profile,model,connection,visib
   let panel,store,relay,active,closed=false;
   const local=()=>store??=createStudyStore(profile,Date.now,electron.safeStorage);
   const remote=()=>relay??=createStudyRelay(local(),connection??(()=>loadStudyConnection(profile)));
+  const syncableModes=new Set(['practice','exam','strength-exam']);
+  const backgroundSync=()=>{
+    if(!local().localSyncPendingIds().length)return;
+    void remote().syncLocal().catch(()=>{});
+  };
   let executing=false;
   async function foreground(work){
     executing=true;
@@ -141,7 +146,9 @@ export function attachStudy(electron,{root,bundle,profile,model,connection,visib
         }catch{signal.throwIfAborted();}
       }
     }
-    return local().operate(id,action,clean);
+    const updated=local().operate(id,action,clean);
+    if(updated.status==='completed'&&syncableModes.has(updated.mode))backgroundSync();
+    return updated;
   }
   // 评论挂在知序线上题目上，只在答案已展示后读写。
   function reviewedQuestion(id,index){
@@ -166,9 +173,15 @@ export function attachStudy(electron,{root,bundle,profile,model,connection,visib
       local().closeLanguage();
       // 只有未交卷的正式考试算作可续，已结束的在复盘记录里。
       const latest=remote().latest(),status=latest&&local().relayGet(latest)?.session?.status;
-      return {...local().overview(),formal:status&&status!=='completed'?latest:null};
+      const pendingSync=local().localSyncPendingIds().length;
+      if(pendingSync)backgroundSync();
+      return {...local().overview(),formal:status&&status!=='completed'?latest:null,pendingSync};
     },
-    history:({offset})=>{local().closeLanguage();return {rows:local().history(offset),total:local().historyCount()};},
+    history:({offset})=>{
+      local().closeLanguage();
+      return {rows:local().history(offset),total:local().historyCount(),pendingSync:local().localSyncPendingIds().length};
+    },
+    syncLocal:()=>remote().syncLocal(),
     leave:()=>local().closeLanguage(),
     import:async()=>{
       const file=await dialog.showOpenDialog(panel,{title:'导入学习材料',properties:['openFile'],filters:[{name:'学习材料 JSON',extensions:['json']}]});
@@ -185,7 +198,11 @@ export function attachStudy(electron,{root,bundle,profile,model,connection,visib
     voices:()=>voice.voices('study'),
     chooseVoice:({name})=>voice.chooseVoice('study',name),
     create,
-    view:({id})=>local().view(id),
+    view:({id})=>{
+      const result=local().view(id);
+      if(result.status==='completed'&&syncableModes.has(result.mode))backgroundSync();
+      return result;
+    },
     operate,
     next:({id,index,kind,ref,accepted})=>local().next(id,index,kind,ref,accepted),
     formalRetry:({id,index,accepted})=>local().formalRetry(id,index,accepted),

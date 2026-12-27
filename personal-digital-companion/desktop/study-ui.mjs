@@ -159,7 +159,7 @@ function recordButton(entry){
   return tile(icons[entry.mode],entry.title,async()=>{
     // 正式场次读一次回执，网页端写的复盘一起带回；断网时仍显示缓存。
     showSession(await run(entry.mode==='formal'?'formalRefresh':'view',{id:entry.id}));
-  },`${names[entry.mode]}${when?` · ${date.format(when)} JST`:''}`);
+  },`${names[entry.mode]}${when?` · ${date.format(when)} JST`:''}${entry.pendingSync?' · 待同步':''}`);
 }
 // 同一场景的剧本和场景对练归成一组，话题按缓存先后排列。
 function sceneGroups(rows){
@@ -303,8 +303,17 @@ async function openMaterial(material,parent=page){
 }
 async function openHistory(offset){
   switchScreen('history',{owner:'history',name:labels.history,go:()=>openHistory(offset)});
-  const {rows,total}=await run('history',{offset});
-  main.append(hero(icons.history,'本机复盘 · JST',obj('span',`共 ${total} 场`,'fy-chip')),
+  const {rows,total,pendingSync}=await run('history',{offset});
+  const extras=[obj('span',`共 ${total} 场`,'fy-chip')];
+  if(pendingSync){
+    extras.push(obj('span',`待同步 ${pendingSync} 场`,'fy-chip'),button('同步到知序',async()=>{
+      const res=await run('syncLocal');
+      if(res.error)notice(`已同步 ${res.synced} 场，剩余 ${res.pending} 场待同步（${res.error}）`);
+      else notice(res.synced?`已同步 ${res.synced} 场到知序`:'没有需要同步的记录');
+      await openHistory(offset);
+    }));
+  }
+  main.append(hero(icons.history,'本机复盘 · JST',...extras),
     rows.length?grid(rows.map(entry=>recordButton(entry))):empty('暂无此页记录。'));
   if(total)turner(offset/pageSize,pageCount(total),index=>openHistory(index*pageSize),['较新','较早']);
 }

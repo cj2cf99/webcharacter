@@ -1,3 +1,35 @@
+## 2026-12-27 绯月陪我学习：本地题库练习单向上报知序
+
+状态为**已安装、独立常驻启动并复测通过，花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：本地练习进度需单向上报知序网页端（至少反映哪些题目做过、哪些题目做错过），不做网页端向本地同步记录；覆盖抽题练习 / 强化测验 / 本地模考三类来自知序题库的练习，统一按 `practice` 写入，上线后补传本机已有 4 场抽题练习。
+- **核心变更**：
+  - `desktop/study-store.mjs`：复用 `relay` 表（键 `local-sync`）记录已同步本地场次；新增 `localSyncPayloads`（按 `finished ASC, rowid ASC` 仅筛选含知序线上题号且已作答的题目）、`markLocalSynced`、`localSyncPendingIds`；`history` 返回 `pendingSync` 标记。
+  - `desktop/study-relay.mjs`：新增防重入幂等上报 `syncLocal()`，以 `Idempotency-Key: local-sync:<sessionId>` 调用 `POST /api/study/v1/sessions/local`；云端 404 时跳过标记，网络/5xx 失败保留待同步队列顺序。
+  - `desktop/study-host.mjs`：新增 `syncLocal` IPC 动作；本地题库场次结算完成（含到期结算）及打开学习面板时静默触发后台上报。
+  - `desktop/study-ui.mjs`：复盘记录页在存在待同步场次时显示「待同步 N 场」徽标与「同步到知序」手动补传按钮，待同步条目副标题附带 `· 待同步`。
+  - `agent/tests/study.test.mjs`：新增单向上报、过滤未答题与语言对练、断网保留待同步及恢复后幂等补传单测。
+- **数据库与配置兼容性**：纯代码发布，不改 `study.sqlite` 表结构，不改线上 D1 表结构（按规则跳过数据库备份）。
+
+### 基线、发布顺序、回退与实测回执
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `3e30bc9`；联调后端见 `G:\selftool\informationManage\RELEASE_REVIEW.md` 与 `G:\selftool\selfexamsystem`。
+- **发布顺序**：① 先部署 `subscriptions-api`（放行并实现 `POST /api/companion/study/v1/sessions/local`）；② 再同步 4 个桌面文件至正式安装版并按受控流程重启绯月；③ 打开学习面板或触发 `syncLocal` 将本机已有 4 场抽题练习补传至知序；④ 完成花园登记与 Git 提交推送。
+- **回退方案**：退出绯月等待 5 秒后将 `study-store.mjs`、`study-relay.mjs`、`study-host.mjs`、`study-ui.mjs` 回退至 `3e30bc9` 并重新拉起。
+- **实测验证**：
+  - `node --check desktop/study-store.mjs; node --check desktop/study-relay.mjs; node --check desktop/study-host.mjs; node --check desktop/study-ui.mjs` 全部通过。
+  - `node --test --test-timeout=30000 agent/tests/study.test.mjs` **17/17 全部通过**。
+  - **正式版同步与常驻启动验收（2026-12-27 20:28 JST）**：已同步 4 个文件并校验 SHA-256 一致；旧主进程退出并等待 5 秒确认 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 经 `explorer.exe` 拉起正式安装版；独立命令复测新主进程 **PID `4856`** 存活（启动 `2026-12-27 20:28:43 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队待回执）**：核对线上基线修订 `294`，变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `1f515b048dda0979c4412d3d9f94e9fb4eaf401d`，未 push 主站），并于 `2026-12-27 20:32:47 JST` 向绯月 `POST /v1/batches` 入队成功（`HTTP 202`）：
+  - 批次编号：`feiyue-study-local-sync-20261227`
+  - 确认摘要：`25165965ee9bc1698ef6c343c6c81fbdcdf65c8f5426202672e323e6cdbaa114`
+  - 登记内容：`subscriptions-api`（`#41`）`3.1 → 3.2`、`绯月（桌面精灵）`（`#61`）`37.3 → 37.4`。
+- **待用户实机触发**：因 `study.sqlite` 由 Electron `safeStorage` 加密，请在绯月里打开一次「陪我学习」（或「复盘记录 → 同步到知序」），程序会自动将本机已有 4 场抽题练习补传到知序网页端。
+
+---
+
 ## 2026-12-27 绯月题库练习与复盘页新增 AWS 考题题干临时中文翻译
 
 状态为**已安装、独立常驻启动并复测通过，花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

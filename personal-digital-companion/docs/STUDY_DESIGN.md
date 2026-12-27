@@ -144,3 +144,14 @@
 - 复盘记录接口返回当页和总数，页长 10。
 - 总览只把未交卷的正式考试列为可续，「继续上次」只在题库练习页渲染。
 - 正文限宽由 960px 放宽到 1200px。
+
+## 本地题库练习单向上报知序（2026-12-27 JST）
+
+依据[用户原话与确认规则](../REQUIREMENTS.md#2026-12-27-jst--陪我学习本地题库练习进度单向上报知序)。
+
+- **中继与引擎接口**：在知序引擎（`selfexamsystem/src/` 及 `informationManage/api-worker/src/companion/study-engine/`）新增 `POST /api/study/v1/sessions/local`，在 `subscriptions-api` 的 `src/companion/study.mjs` 放行 `sessions/local`。零 D1 表结构变更、零主站前端改动。
+- **幂等与防冲突**：请求头携带 `Idempotency-Key: local-sync:<sessionId>`，直接创建 `status = completed`、`mode = practice` 的会话并逐题调用 `recordAttempt(s, ses, item, finishedAt)`，不触发 `study_one_open_session` 唯一索引冲突，重传不会重复计数。
+- **上报筛选**：仅上报来自知序线上题库、且用户实际作答（`selected_ids.length > 0`）的题目；无知序线上题号的本地导入题及未作答题跳过。整场无有效已作答题时直接标为已处理跳过。
+- **桌面持久化与补传**：复用 `study.sqlite` 的 `relay` 表（键 `local-sync`）记录已同步场次，按 `finished ASC, rowid ASC` 顺序上报以保持 `review_state` 连对/错题时间顺序准确。场次结算时与打开学习面板时静默尝试补传；复盘记录页在存在待同步场次时显示「待同步 N 场」徽标与「同步到知序」按钮。
+- **发布顺序**：先部署 `subscriptions-api`，再更新绯月正式安装版并补传本机已有 4 场抽题练习。
+- 备忘录与依据：查阅全局 `FRAMEWORK_PREFERENCES.md`（单人最简、确认后开发）、本文件既有知序中继契约、`informationManage/api-worker/src/companion/study.mjs`、`selfexamsystem/src/sessions.mjs`；未找到另立的设计备忘录。
