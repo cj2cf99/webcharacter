@@ -21,6 +21,8 @@ let flushNote=()=>{};
 let page;
 // 从当前页面一路复练开出的场次，返回时先回来源作答。
 const retried=new Set();
+// 当前场次内题干的临时中文译文（不落盘，离开场次即清空）。
+const translations=new Map();
 let writes=Promise.resolve(),deadline=null;
 let reviewPage=0;
 const obj=(tag,text='',css='')=>{const node=document.createElement(tag);node.textContent=text;node.className=css;return node;};
@@ -147,6 +149,7 @@ function paged(rows,render){
 function switchScreen(next,here,parent){
   speech.setLine('');
   closeDictation();
+  translations.clear();
   screen=next;session=null;page=here;retried.clear();main.replaceChildren();actions.replaceChildren();
   renderNav(here.owner,parent&&{label:'返回',title:'返回'+parent.name,go:parent.go});
   main.scrollTop=0;
@@ -359,11 +362,53 @@ function answerText(question,value){
     return `${question.pairs.find(item=>item.id===pair)?.text??pair} → ${label(option)}`;
   }).join('、');
 }
+function questionSourceText(q){
+  const title=(q.title||'').trim(),stem=(q.stem||'').trim(),externalId=(q.externalId||'').trim();
+  if(!title||title==='知序原题'||(externalId&&title===externalId))return stem;
+  if(!stem||stem===title||stem.startsWith(title))return stem||title;
+  return `${title}\n${stem}`;
+}
 function questionCard(item){
   const q=item.question;
   const block=card(obj('h2',q.title||'绯月 · A'),paragraph(q.stem,'study-prompt'));
   if(q.type==='sentence')block.classList.add('study-talk');
-  if(q.externalId)block.append(paragraph(q.externalId,'study-note'));
+  else{
+    const source=questionSourceText(q);
+    if(source){
+      const sid=session?.id??'';
+      const key=`${sid}\0${source}`;
+      const translated=obj('div','','study-translation');
+      const translateButton=obj('button','🌐 翻译题目','study-translate');
+      translateButton.type='button';
+      const syncTranslation=()=>{
+        const entry=translations.get(key);
+        const shown=Boolean(entry?.visible);
+        translated.hidden=!shown;
+        translated.textContent=entry?.text??'';
+        translateButton.textContent=entry?(shown?'🌐 隐藏译文':'🌐 显示译文'):'🌐 翻译题目';
+        translateButton.setAttribute('aria-expanded',String(shown));
+      };
+      translateButton.onclick=()=>{
+        const existing=translations.get(key);
+        if(existing){existing.visible=!existing.visible;syncTranslation();return;}
+        void work(async()=>{
+          translateButton.textContent='🌐 翻译中…';
+          try{
+            const value=await run('translateQuestion',{text:source});
+            if((session?.id??'')!==sid)return;
+            translations.set(key,{text:value,visible:true});
+          }finally{syncTranslation();}
+        },translateButton);
+      };
+      translateButton.title='按 AWS 考题背景临时翻译题干为中文';
+      syncTranslation();
+      block.append(translated);
+      const meta=row(...(q.externalId?[paragraph(q.externalId,'study-note')]:[]),translateButton);
+      meta.classList.add('study-question-meta');
+      block.append(meta);
+    }else if(q.externalId)block.append(paragraph(q.externalId,'study-note'));
+  }
+  if(q.type==='sentence'&&q.externalId)block.append(paragraph(q.externalId,'study-note'));
   media(block,q);
   return block;
 }
@@ -486,7 +531,7 @@ function commentsEntry(index){
 function showSession(value,reviewIndex){
   if(!value){notice('正式考试暂无回执');return;}
   const entered=session?.id!==value.id,previous=session?.status;
-  if(entered){filter='all';reviewPage=0;}
+  if(entered){filter='all';reviewPage=0;translations.clear();}
   if(Number.isInteger(reviewIndex)){filter='all';reviewPage=Math.max(0,Math.floor(reviewIndexes(value).indexOf(reviewIndex)/pageSize));}
   closeDictation();flushNote=()=>{};
   const finished=value.status==='completed';

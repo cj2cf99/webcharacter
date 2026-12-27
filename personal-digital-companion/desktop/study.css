@@ -96,6 +96,14 @@ body{margin:0}
 .study-pager button[data-answered=true]:not([aria-current=true]){color:var(--fy-ok);border-color:var(--fy-ok)}
 .fy-panel .study-pager button[aria-current=true]{background:var(--fy-accent);border-color:var(--fy-accent);color:var(--fy-on-accent);animation:fy-pop .22s ease-out}
 .study-prompt{font-size:18px;line-height:1.65}
+.study-translation{padding:10px 13px;border-left:3px solid var(--fy-accent);border-radius:4px 10px 10px 4px;
+  background:color-mix(in srgb,var(--fy-soft) 65%,var(--fy-paper));font-size:15px;line-height:1.65;
+  white-space:pre-wrap;overflow-wrap:anywhere;animation:fy-rise .22s ease-out backwards}
+.study-translation[hidden]{display:none}
+.study-question-meta{gap:8px}
+.fy-panel .study-translate{min-height:26px;padding:2px 10px;border-radius:999px;font-size:12px}
+.fy-panel .study-translate:not(:disabled):hover{background:var(--fy-soft);border-color:var(--fy-accent)}
+.fy-panel .study-translate[aria-busy=true]{border-color:var(--fy-accent);background:var(--fy-soft);animation:study-speaking .8s ease-in-out infinite alternate}
 .study-talk .study-prompt{justify-self:start;max-width:88%;padding:11px 17px;border-radius:4px 18px 18px 18px;
   background:var(--fy-soft);animation:fy-rise .35s ease-out backwards}
 .study-reply{justify-self:end;max-width:88%;padding:9px 15px;border-radius:18px 4px 18px 18px;

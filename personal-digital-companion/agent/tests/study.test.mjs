@@ -8,6 +8,7 @@ import {conversationRoute} from '../../desktop/conversation-routing.mjs';
 import {bankMaterial,cacheStudyImage,importStudyMaterials,languageMaterial} from '../../desktop/study-materials.mjs';
 import {createStudyStore,drawStudy,mastery} from '../../desktop/study-store.mjs';
 import {createStudyRelay} from '../../desktop/study-relay.mjs';
+import {translateStudyQuestion} from '../../desktop/study-host.mjs';
 import {credentialFilename,loadStudyConnection} from '../../desktop/cloud-connection.mjs';
 import {pairChoice} from '../../desktop/pair-choice.mjs';
 
@@ -424,4 +425,32 @@ test('语言场次不续练：已答轮次记入复盘，一句没答的整场�
   assert.match(talk.summary,/已记录 1 轮/u);
   assert.deepEqual(f.store.overview().active.map(row=>row.id),[exam.id]);
   assert.deepEqual(f.store.history().map(row=>row.id).sort(),[answered.id,free.id].sort());
+});
+
+test('题干翻译按 AWS 考题背景调用模型并校验中文结果',async()=>{
+  const calls=[];
+  const model={async memory(payload,instruction,schema,signal,meta){
+    calls.push({payload:JSON.parse(payload),instruction,schema,signal,meta});
+    return {translation:'用户需要一个关系型数据库，但没有资源来管理硬件、弹性和复制。\n哪项 AWS 服务选项符合该用户的要求？'};
+  }};
+  const stem='A user needs a relational database.\nWhich AWS service option meets the user\'s requirements?';
+  const result=await translateStudyQuestion(stem,model,new AbortController().signal);
+  assert.match(result,/关系型数据库.*AWS 服务/su);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].payload.text,stem);
+  assert.match(calls[0].instruction,/AWS/u);
+  assert.equal(calls[0].meta.name,'study-question-translation');
+  assert.equal(calls[0].meta.aiRole,undefined);
+  assert.equal(calls[0].meta.maxTokens,900);
+  const longStem='AWS '.repeat(700);
+  await translateStudyQuestion(longStem,model,new AbortController().signal);
+  assert.equal(calls[1].meta.maxTokens,1680);
+  const aborted=new AbortController();
+  aborted.abort();
+  await assert.rejects(translateStudyQuestion(stem,model,aborted.signal),{name:'AbortError'});
+  assert.equal(calls.length,2);
+  await assert.rejects(translateStudyQuestion('   ',model),/缺少待翻译/u);
+  await assert.rejects(translateStudyQuestion('a'.repeat(6001),model),/过长/u);
+  await assert.rejects(translateStudyQuestion(stem,null),/未就绪/u);
+  await assert.rejects(translateStudyQuestion(stem,{memory:async()=>({translation:'English only'})}),/未取得可用中文译文/u);
 });

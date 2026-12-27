@@ -1,3 +1,32 @@
+## 2026-12-27 绯月题库练习与复盘页新增 AWS 考题题干临时中文翻译
+
+状态为**已安装、独立常驻启动并复测通过，花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **更新内容**：在绯月「陪我学习」题库练习与复盘页新增按 AWS 认证考题背景的题干临时中文翻译能力（译文仅驻留当前场次内存、不落盘，离开场次清空），并完成 4 轮自审修正（[STUDY_TRANSLATION_SELF_AUDIT_2026-12-27.md](docs/reviews/STUDY_TRANSLATION_SELF_AUDIT_2026-12-27.md)）。
+- **核心变更**：
+  - `desktop/study-host.mjs`：新增 `translateStudyQuestion` 与 `translateQuestion` IPC 处理器；按原文长度动态计算 `maxTokens`（`900～2400`），保留段落换行、条件与编号/标记；移除 `aiRole: 'assist'` 使离线本机降级走主力模型；增加空参安全处理与调用前/后 `signal?.throwIfAborted()` 校验。
+  - `desktop/study-ui.mjs`：`questionCard` 为题库客观题（排除语言对练 `sentence`）提供「🌐 翻译题目 / 隐藏译文 / 显示译文」按钮；`questionSourceText` 过滤占位标题 `'知序原题'` 与重复 `externalId`；命中本场次缓存时同步切换显隐不走 `work()`，首次翻译显示 `🌐 翻译中…` 并在返回后核对场次 ID。
+  - `desktop/study.css`：新增 `.study-translation` 译文卡片与 `.study-translate` 按钮样式，加载态复用 `study-speaking` 柔和光圈呼吸动画。
+  - `agent/tests/study.test.mjs`：新增题干翻译、长题干动态 `maxTokens`、路由元信息、已中止信号及非法输入单测。
+- **数据库与配置兼容性**：纯代码发布，无业务库结构或数据变更（按规则跳过数据库备份）。
+
+### 基线、回退与实测回执
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `4c4cff0`。
+- **回退方案**：如遇异常，退出绯月等待 5 秒后将 `study-host.mjs`、`study-ui.mjs`、`study.css` 回退至 `4c4cff0` 版本并重新拉起即可。
+- **实测验证**：
+  - `node --check desktop/study-host.mjs && node --check desktop/study-ui.mjs && node --check agent/tests/study.test.mjs` 全部通过。
+  - `node --test --test-timeout=30000 agent/tests/study.test.mjs` **16/16 全部通过**。
+  - **正式版同步与常驻启动验收（2026-12-27 20:02 JST）**：已同步 3 个文件并校验 SHA-256 一致；旧主进程退出并等待 5 秒确认 8765 端口与进程数归零后，清除 `ELECTRON_RUN_AS_NODE` 经 `explorer.exe` 拉起桌面快捷方式；独立命令复测新主进程 **PID `21704`** 存活（启动 `2026-12-27 20:02:08 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队待回执）**：核对线上基线修订 `293`（当前版本 `37.2`），变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `149550a1cf2dbb5dc4ec8e2f40888c0765d61123`，未 push 主站），并于 `2026-12-27 20:05:27 JST` 向绯月 `POST /v1/batches` 入队成功（`HTTP 202`）：
+  - 批次编号：`feiyue-study-translate-20261227`
+  - 确认摘要：`91e9f2ae77023feb6ef42fecc85e3c1bc537073c70a5cfc90c463463143a4137`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#165` / 明细 `#274`，版本 `37.2 → 37.3`。
+
+---
+
 ## 2026-12-26 绯月 Flow 抽卡切换本机 gflow CLI 驱动并完成真机生图验收
 
 状态为**已安装、独立常驻启动并完成真机生图验收，自动抽卡已开启（1 小时生图冷却），花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
