@@ -21,8 +21,9 @@ let flushNote=()=>{};
 let page;
 // 从当前页面一路复练开出的场次，返回时先回来源作答。
 const retried=new Set();
-// 当前场次内题干的临时中文译文（不落盘，离开场次即清空）。
+// 当前场次内题干的临时中文译文与 AI 解析（不落盘，离开场次即清空）。
 const translations=new Map();
+const analyses=new Map();
 let writes=Promise.resolve(),deadline=null;
 let reviewPage=0;
 const obj=(tag,text='',css='')=>{const node=document.createElement(tag);node.textContent=text;node.className=css;return node;};
@@ -150,6 +151,7 @@ function switchScreen(next,here,parent){
   speech.setLine('');
   closeDictation();
   translations.clear();
+  analyses.clear();
   screen=next;session=null;page=here;retried.clear();main.replaceChildren();actions.replaceChildren();
   renderNav(here.owner,parent&&{label:'返回',title:'返回'+parent.name,go:parent.go});
   main.scrollTop=0;
@@ -293,7 +295,24 @@ async function openMaterial(material,parent=page){
   const configured=kind=>async()=>start({mode:kind,count:Number(count.value),tag:tags.value,scope:scope.value,reinforce:reinforce.checked})();
   const fields=obj('div','','study-fields');
   fields.append(field('标签',tags),field('练习范围',scope),field('抽题数量',count),check);
-  main.append(hero(icons.bank,entry.title,obj('span',`${entry.count} 道缓存题目`,'fy-chip')),
+  const trained=entry.trained??0,untrained=entry.untrained??Math.max(0,entry.count-trained);
+  const ratio=entry.count?trained/entry.count:0;
+  const pct=Math.round(ratio*100);
+  const progress=obj('div','','study-progress');
+  const stats=obj('div','','study-progress-stats');
+  const stat=(label,value,tone)=>{
+    const item=obj('span','','study-progress-stat');
+    if(tone)item.dataset.tone=tone;
+    item.append(obj('span',label,'study-progress-label'),obj('strong',String(value)));
+    return item;
+  };
+  stats.append(stat('训练过',trained,'ok'),stat('没训练过',untrained,'muted'),stat('总数',entry.count),obj('strong',`${pct}%`,'study-progress-pct'));
+  const bar=obj('div','','study-progress-bar');bar.setAttribute('role','progressbar');
+  bar.setAttribute('aria-label','题库整体进度');bar.setAttribute('aria-valuemin','0');
+  bar.setAttribute('aria-valuemax',String(entry.count));bar.setAttribute('aria-valuenow',String(trained));
+  const fill=obj('span','','study-progress-fill');fill.style.setProperty('--p',ratio);
+  bar.append(fill);progress.append(stats,bar);
+  main.append(hero(icons.bank,entry.title,obj('span',`${entry.count} 道缓存题目`,'fy-chip'),progress),
     card(fields,paragraph(entry.attemptsComplete?`已做记录截至 ${date.format(entry.fetchedAt)} JST`:'未见题仅按本机已知记录筛选','study-note')),
     grid([mode(icons.practice,'抽题练习',configured('practice'),'primary'),mode(icons['strength-exam'],'强化测验',configured('strength-exam')),
       mode(icons.exam,'本地模考 · 60 分钟',start({mode:'exam'})),mode(icons.formal,'打开知序正式考试',async()=>{
@@ -537,10 +556,90 @@ function commentsEntry(index){
   }));
   return holder;
 }
+function questionExplainPayload(item){
+  const q=item.question;
+  const stem=questionSourceText(q);
+  const options=q.type==='matching'
+    ?[...(q.pairs??[]).map(pair=>`配对项: ${pair.text}`),...(q.options??[]).map(option=>`候选: ${option.text}`)]
+    :(q.options??[]).map(option=>option.text);
+  const correct=q.correct?.length?answerText(q,q.correct):'';
+  const explanation=(q.explanation||'').replace(/\[\[option:([^\]]+)\]\]/gu,(_,id)=>answerText(q,[id])).trim();
+  return {stem,options,correct,explanation};
+}
+function aiAnalysisEntry(item){
+  const payload=questionExplainPayload(item);
+  const sid=session?.id??'';
+  const key=`${sid}\0${item.question.externalId||''}\0${payload.stem}\0${payload.correct}`;
+  const holder=obj('div','','study-ai-box');
+  const panel=obj('div','','study-ai-panel');
+  const toggle=obj('button','✨ AI 解析','study-ai-btn');
+  toggle.type='button';
+  toggle.title='调用 AI 生成中文要点、正确答案解析及错误选项原有功能';
+  const renderPanel=data=>{
+    panel.replaceChildren();
+    if(!data)return;
+    if(data.keyPoints?.length){
+      const sec=obj('div','','study-ai-sec');
+      const list=obj('ul','','study-ai-points');
+      for(const point of data.keyPoints)list.append(obj('li',point));
+      sec.append(obj('h4','📌 核心要点'),list);
+      panel.append(sec);
+    }
+    if(data.correctAnalysis){
+      const sec=obj('div','','study-ai-sec study-ai-correct');
+      sec.append(obj('h4','✅ 正确答案解析'),paragraph(data.correctAnalysis));
+      panel.append(sec);
+    }
+    if(data.wrongOptions?.length){
+      const sec=obj('div','','study-ai-sec study-ai-wrong');
+      const list=obj('div','','study-ai-wrong-list');
+      for(const wrong of data.wrongOptions){
+        const entry=obj('div','','study-ai-wrong-item');
+        entry.append(obj('strong',wrong.option,'study-ai-opt'));
+        if(wrong.ownFunction){
+          const line=obj('div','','study-ai-meta-line');
+          line.append(obj('span','原有功能','study-ai-tag'),obj('span',wrong.ownFunction));
+          entry.append(line);
+        }
+        if(wrong.whyWrong){
+          const line=obj('div','','study-ai-meta-line');
+          line.append(obj('span','错因','study-ai-tag study-ai-tag-warn'),obj('span',wrong.whyWrong));
+          entry.append(line);
+        }
+        list.append(entry);
+      }
+      sec.append(obj('h4','❌ 错误选项及原有功能'),list);
+      panel.append(sec);
+    }
+  };
+  const sync=()=>{
+    const entry=analyses.get(key);
+    const shown=Boolean(entry?.visible);
+    panel.hidden=!shown;
+    if(shown)renderPanel(entry.data);
+    toggle.textContent=entry?(shown?'✨ 隐藏 AI 解析':'✨ 显示 AI 解析'):'✨ AI 解析';
+    toggle.setAttribute('aria-expanded',String(shown));
+  };
+  toggle.onclick=()=>{
+    const existing=analyses.get(key);
+    if(existing){existing.visible=!existing.visible;sync();return;}
+    void work(async()=>{
+      toggle.textContent='✨ AI 解析中…';
+      try{
+        const data=await run('explainQuestion',payload);
+        if((session?.id??'')!==sid)return;
+        analyses.set(key,{data,visible:true});
+      }finally{sync();}
+    },toggle);
+  };
+  sync();
+  holder.append(toggle,panel);
+  return holder;
+}
 function showSession(value,reviewIndex){
   if(!value){notice('正式考试暂无回执');return;}
   const entered=session?.id!==value.id,previous=session?.status;
-  if(entered){filter='all';reviewPage=0;translations.clear();}
+  if(entered){filter='all';reviewPage=0;translations.clear();analyses.clear();}
   if(Number.isInteger(reviewIndex)){filter='all';reviewPage=Math.max(0,Math.floor(reviewIndexes(value).indexOf(reviewIndex)/pageSize));}
   closeDictation();flushNote=()=>{};
   const finished=value.status==='completed';
@@ -615,6 +714,7 @@ function showSession(value,reviewIndex){
   if(timed)block.append(fieldCheck('待检查',item.flag,async value=>showSession(await (formal?formalDraft('flag',value):command('flag',{value}))),locked));
   if(item.result||item.hinted&&item.question.reference)block.append(feedback(item));
   if(item.canComment)block.append(commentsEntry(position));
+  if(item.question.type!=='sentence'&&item.result)block.append(aiAnalysisEntry(item));
   const memo=timed?noteBox(item,formal&&!session.writer):null;
   if(memo)block.append(memo.node);
   main.append(block);
@@ -728,6 +828,7 @@ function renderReview(){
       block.append(thread({label:'考后复盘',add:'✍️ 添加考后复盘',rows:item.reflections??[],
         keep:rows=>{item.reflections=rows;},change:change=>run('reflect',{id,index,...change})}));
       if(item.canComment)block.append(commentsEntry(index));
+      if(item.question.type!=='sentence')block.append(aiAnalysisEntry(item));
     }
     if(formal){
       if(item.canRetry)block.append(button('本地重练',retry('original',index)));else block.append(paragraph('历史回执仅可回看','study-note'));

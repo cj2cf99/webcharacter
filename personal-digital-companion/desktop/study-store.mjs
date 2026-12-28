@@ -244,10 +244,18 @@ export function createStudyStore(profile,clock=at,safeStorage){
   function material(id){
     const m=getMaterial(id);
     if(!m)throw Error('请先选择学习材料');
-    const tags=[...new Set(m.questions?.filter(q=>q.active).flatMap(q=>q.tagIds)??[])];
+    const active=m.questions?.filter(q=>q.active)??null;
+    const tags=[...new Set(active?.flatMap(q=>q.tagIds)??[])];
     for(const tag of m.tags??[])if(!tags.includes(tag.id)&&m.tags.some(child=>child.parent===tag.id&&tags.includes(child.id)))tags.push(tag.id);
+    const count=(active??m.turns).length;
+    let progress={};
+    if(m.kind==='bank'){
+      const seen=seenQuestions(),attempted=new Set(m.attempted??[]);
+      const trained=active.filter(q=>attempted.has(q.sourceId)||seen.has(q.base)).length;
+      progress={trained,untrained:count-trained};
+    }
     return {id:m.id,title:m.title,kind:m.kind,sceneOnly:m.sceneOnly,topic:m.topic,topics:m.topics,attemptsComplete:m.attemptsComplete===true,fetchedAt:m.fetchedAt,
-      tags:tags.map(id=>m.tags?.find(tag=>tag.id===id)??{id,name:id}),count:(m.questions?.filter(q=>q.active)??m.turns).length};
+      tags:tags.map(id=>m.tags?.find(tag=>tag.id===id)??{id,name:id}),count,...progress};
   }
   const isDoubt=id=>Boolean(sql('SELECT 1 FROM doubts WHERE id=?').get(id));
   function setDoubt(id,value){

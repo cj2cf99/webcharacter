@@ -1,3 +1,35 @@
+## 2026-12-28 绯月陪我学习：题库 AI 解析与整体进度展示
+
+状态为**已安装、独立常驻启动并复测通过，花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：
+  1. 在题库练习与复盘页「添加评论」下方增加走 AI 接口的「AI 解析」按钮，输入题干与解析（附带选项与正确答案），输出中文要点、正确答案解析，并逐项解析错误答案及其本身原有功能。
+  2. 在题库详情页展示整体进度：训练过 / 没训练过 / 总数。
+- **核心变更**：
+  - `desktop/study-host.mjs`：新增 `explainStudyQuestion` 与 `explainQuestion` IPC 处理器，复用 `model.memory`（`aiPriority: 6`）以结构化 JSON Schema 输出 `keyPoints`、`correctAnalysis` 及 `wrongOptions`（含 `option`、`ownFunction`、`whyWrong`），含空值、长度、中止信号及中文输出校验。
+  - `desktop/study-store.mjs`：`material(id)` 针对题库启用题合并线上已作答记录（`m.attempted`）与本机已知记录（`seenQuestions()`），按题目去重返回 `trained` 与 `untrained`。
+  - `desktop/study-ui.mjs`：刷题出结果后及复盘页在「题目评论 / + 添加评论」正下方新增「✨ AI 解析」按钮与可折叠分层结果面板（当前场次内存缓存，离开清空）；题库详情页顶部横幅右侧新增整体进度统计（训练过 / 没训练过 / 总数、完成百分比与动效进度条）。
+  - `desktop/study.css`：新增 `.study-ai-*` 解析按钮/面板样式（两列 Grid 对齐错误选项标签与说明）及 `.study-progress*` 整体进度块与进度条入场动效。
+  - `agent/tests/study.test.mjs`：新增 AI 解析与题库整体进度（含线上与本机去重、归档题排除）单测。
+- **数据库与配置兼容性**：纯代码发布，不改 `study.sqlite` 表结构，无业务库变更（按规则跳过数据库备份）。
+
+### 基线、回退与实测回执
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `69e6f18`。
+- **回退方案**：退出绯月等待 5 秒后将 `desktop/study-{host,store,ui}.mjs`、`desktop/study.css` 及 `output/desktop-bundle/study-{ui.mjs,css}` 回退至 `69e6f18` 并经桌面快捷方式重新拉起。
+- **实测验证**：
+  - `node --check desktop/study-host.mjs; node --check desktop/study-store.mjs; node --check desktop/study-ui.mjs` 全部通过。
+  - `node --test --test-timeout=30000 agent/tests/study.test.mjs` **19/19 全部通过**。
+  - **正式版同步与常驻启动验收（2026-12-28 22:41 JST）**：已同步 6 个目标文件（`desktop/` 4 个 + `output/desktop-bundle/` 2 个）并校验 SHA-256 全部一致；停止旧进程等待 5 秒确认进程归零且 8765 端口释放后，清除 `ELECTRON_RUN_AS_NODE` 经 `explorer.exe` 拉起桌面快捷方式；独立命令复测新主进程 **PID `17896`** 存活（启动 `2026-12-28 22:41:07 JST`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队待回执）**：核对线上基线修订 `295`（`绯月（桌面精灵）` `#61` 当前版本 `37.4`），变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `a3c27f3218de957bfe000ae63c3d5dccad3676a3`，未 push 主站），并于 `2026-12-28 22:42:56 JST` 向绯月 `POST /v1/batches` 入队成功（`HTTP 202`）：
+  - 批次编号：`feiyue-study-ai-progress-20261228`
+  - 确认摘要：`62c44b89c0629ba11f88af0cc9a0e52480a5d457f90d10a3c2ddb9b9a6017359`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，版本 `37.4 → 37.5`。
+
+---
+
 ## 2026-12-27 绯月陪我学习：本地题库练习单向上报知序
 
 状态为**已安装、独立常驻启动并复测通过，花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

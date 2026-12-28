@@ -31,6 +31,19 @@ body{margin:0}
   box-shadow:0 0 0 1px var(--fy-gold),0 0 0 6px color-mix(in srgb,var(--fy-gold) 18%,transparent);animation:fy-float 3.2s ease-in-out infinite}
 .study-hero-text{display:grid;justify-items:start;gap:5px;flex:1;min-width:150px}
 .study-hero h2{margin:0;font:700 19px/1.35 var(--fy-serif);letter-spacing:.04em;overflow-wrap:anywhere}
+.study-progress{display:grid;gap:7px;flex:1 1 280px;max-width:420px;padding:10px 13px;border:1px solid var(--fy-line);border-radius:13px;
+  background:color-mix(in srgb,var(--fy-paper) 75%,var(--fy-surface))}
+.study-progress-stats{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.study-progress-stat{display:inline-flex;align-items:baseline;gap:5px;font-size:12px}
+.study-progress-label{color:var(--fy-muted)}
+.study-progress-stat strong{font-size:15px;color:var(--fy-ink)}
+.study-progress-stat[data-tone=ok] strong{color:var(--fy-ok)}
+.study-progress-stat[data-tone=muted] strong{color:var(--fy-muted)}
+.study-progress-pct{margin-left:auto;font-size:14px;color:var(--fy-accent)}
+.study-progress-bar{height:8px;border-radius:999px;background:var(--fy-soft);overflow:hidden}
+.study-progress-fill{display:block;height:100%;width:calc(var(--p,0)*100%);border-radius:inherit;
+  background:linear-gradient(90deg,var(--fy-ok),var(--fy-accent));transform-origin:left;animation:study-bar .55s ease-out}
+@keyframes study-bar{from{transform:scaleX(0)}}
 
 /* 材料、续练和复盘卡片 */
 .study-grid,.study-modes{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))}
@@ -121,6 +134,27 @@ body{margin:0}
 .study-thread>button{justify-self:start}
 .study-entry{display:grid;gap:5px;padding:9px 12px;border-left:3px solid var(--fy-gold);border-radius:4px 10px 10px 4px;
   background:var(--fy-paper);animation:fy-rise .25s ease-out backwards}
+
+/* AI 题目解析 */
+.study-ai-box{display:grid;gap:8px;justify-items:start}
+.fy-panel .study-ai-btn{min-height:30px;padding:3px 13px;border-radius:999px;font-size:12.5px;border-color:color-mix(in srgb,var(--fy-accent) 45%,var(--fy-line))}
+.fy-panel .study-ai-btn:not(:disabled):hover{background:var(--fy-soft);border-color:var(--fy-accent)}
+.fy-panel .study-ai-btn[aria-busy=true]{border-color:var(--fy-accent);background:var(--fy-soft);animation:study-speaking .8s ease-in-out infinite alternate}
+.study-ai-panel{width:100%;box-sizing:border-box;display:grid;gap:10px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--fy-accent) 32%,var(--fy-line));
+  border-left:3px solid var(--fy-accent);border-radius:6px 12px 12px 6px;background:color-mix(in srgb,var(--fy-soft) 55%,var(--fy-paper));
+  font-size:13.5px;line-height:1.6;animation:fy-rise .24s ease-out backwards}
+.study-ai-panel[hidden]{display:none}
+.study-ai-sec{display:grid;gap:5px}
+.study-ai-sec h4{margin:0;font-size:13px;color:var(--fy-ink)}
+.study-ai-points{margin:0;padding-left:18px;display:grid;gap:3px}
+.study-ai-correct{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--fy-ok) 11%,var(--fy-surface))}
+.study-ai-wrong-list{display:grid;gap:7px}
+.study-ai-wrong-item{display:grid;gap:4px;padding:8px 10px;border:1px solid var(--fy-line);border-radius:9px;background:var(--fy-surface)}
+.study-ai-opt{font-size:13px;color:var(--fy-ink)}
+.study-ai-meta-line{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:6px;font-size:12.5px}
+.study-ai-tag{flex:none;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;
+  background:var(--fy-soft);color:var(--fy-accent)}
+.study-ai-tag-warn{background:color-mix(in srgb,var(--fy-warn) 18%,var(--fy-surface));color:var(--fy-warn)}
 
 /* 复盘 */
 @property --p{syntax:'<number>';inherits:false;initial-value:0}

@@ -8,7 +8,7 @@ import {conversationRoute} from '../../desktop/conversation-routing.mjs';
 import {bankMaterial,cacheStudyImage,importStudyMaterials,languageMaterial} from '../../desktop/study-materials.mjs';
 import {createStudyStore,drawStudy,mastery} from '../../desktop/study-store.mjs';
 import {createStudyRelay} from '../../desktop/study-relay.mjs';
-import {translateStudyQuestion} from '../../desktop/study-host.mjs';
+import {explainStudyQuestion,translateStudyQuestion} from '../../desktop/study-host.mjs';
 import {credentialFilename,loadStudyConnection} from '../../desktop/cloud-connection.mjs';
 import {pairChoice} from '../../desktop/pair-choice.mjs';
 
@@ -455,6 +455,46 @@ test('题干翻译按 AWS 考题背景调用模型并校验中文结果',async()
   await assert.rejects(translateStudyQuestion(stem,{memory:async()=>({translation:'English only'})}),/未取得可用中文译文/u);
 });
 
+test('题目 AI 解析输出中文要点、正确答案解析及错误选项原有功能',async()=>{
+  const calls=[];
+  const model={async memory(payload,instruction,schema,signal,meta){
+    calls.push({payload:JSON.parse(payload),instruction,schema,signal,meta});
+    return {
+      keyPoints:['工作负载需持续运行 12 小时且不能被中断','要求最具成本效益的 EC2 购买方式'],
+      correctAnalysis:'On-Demand Instances 按需计费、无长期承诺且不会被 AWS 回收中断，最适合 12 小时连续实验任务。',
+      wrongOptions:[
+        {option:'Spot Instances',ownFunction:'利用 AWS 闲置 EC2 容量提供大幅折扣，但容量紧张时可能提前 2 分钟通知并回收中断。',whyWrong:'题干要求连续运行 12 小时，Spot 实例可能中途被中断。'},
+        {option:'Reserved Instances',ownFunction:'通过 1 年或 3 年承诺换取持续稳定负载的长期折扣。',whyWrong:'实验负载仅运行 12 小时，无需长期承诺。'},
+      ],
+    };
+  }};
+  const input={
+    stem:'A company needs to continuously run an experimental workload on an Amazon EC2 instance and stop the instance after 12 hours.',
+    options:['Spot Instances','Reserved Instances','On-Demand Instances','Dedicated Instances'],
+    correct:'On-Demand Instances',
+    explanation:'On-Demand fits short-term uninterrupted workloads.',
+  };
+  const result=await explainStudyQuestion(input,model,new AbortController().signal);
+  assert.equal(result.keyPoints.length,2);
+  assert.match(result.correctAnalysis,/On-Demand Instances/u);
+  assert.equal(result.wrongOptions.length,2);
+  assert.equal(result.wrongOptions[0].option,'Spot Instances');
+  assert.match(result.wrongOptions[0].ownFunction,/闲置 EC2 容量/u);
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].payload,input);
+  assert.match(calls[0].instruction,/原有用途/u);
+  assert.equal(calls[0].meta.name,'study-question-explain');
+  assert.equal(calls[0].meta.aiPriority,6);
+  assert.equal(calls[0].meta.maxTokens,1800);
+  const aborted=new AbortController();
+  aborted.abort();
+  await assert.rejects(explainStudyQuestion(input,model,aborted.signal),{name:'AbortError'});
+  await assert.rejects(explainStudyQuestion({stem:'   '},model),/缺少待解析/u);
+  await assert.rejects(explainStudyQuestion({stem:'a'.repeat(12001)},model),/过长/u);
+  await assert.rejects(explainStudyQuestion(input,null),/未就绪/u);
+  await assert.rejects(explainStudyQuestion(input,{memory:async()=>({keyPoints:['English only'],correctAnalysis:'English',wrongOptions:[]})}),/未取得可用中文解析/u);
+});
+
 test('本地题库练习单向上报：只传已作答知序题、断网保留待同步、补传后幂等清零',async t=>{
   const f=fixture(t);
   const bank=bankMaterial({bank_id:'bank-aws',questions:[
@@ -496,4 +536,34 @@ test('本地题库练习单向上报：只传已作答知序题、断网保留�
   assert.deepEqual(second,{synced:0,pending:0,error:null});
   assert.equal(requests.length,1);
   assert.equal(f.store.history().find(row=>row.id===s.id).pendingSync,false);
+});
+
+test('题库详情统计整体进度：合并线上已作答与本机练习记录去重计算训练过/没训练过/总数',async t=>{
+  const f=fixture(t);
+  const bank=bankMaterial({bank_id:'bank-progress',questions:[
+    question('q1',{bank_id:'bank-progress',external_id:'Q1'}),
+    question('q2',{bank_id:'bank-progress',external_id:'Q2'}),
+    question('q3',{bank_id:'bank-progress',external_id:'Q3'}),
+    question('q4',{bank_id:'bank-progress',external_id:'Q4',status:'archived'}),
+  ]},{attempts:[{question_id:'q1'}]});
+  f.store.cache([bank]);
+  const initial=f.store.material(bank.id);
+  assert.deepEqual([initial.trained,initial.untrained,initial.count],[1,2,3]);
+  // 本机作答未见题（新训练 1 道）
+  const s1=f.store.create(bank.id,{mode:'practice',count:1,scope:'unseen'});
+  f.store.operate(s1.id,'answer',{index:0,value:['y']});
+  const running=f.store.material(bank.id);
+  assert.deepEqual([running.trained,running.untrained,running.count],[2,1,3]);
+  f.store.operate(s1.id,'finish');
+  const after=f.store.material(bank.id);
+  assert.deepEqual([after.trained,after.untrained,after.count],[2,1,3]);
+  // 重复作答线上已做过的 q1 应去重，训练过仍为 2
+  const s2=f.store.create(bank.id,{mode:'practice',count:3});
+  for(let i=0;i<s2.items.length;i++){
+    const cur=f.store.operate(s2.id,'position',{index:i});
+    if(cur.items[i].question.externalId==='Q1'){f.store.operate(s2.id,'answer',{index:i,value:['y']});break;}
+  }
+  f.store.operate(s2.id,'finish');
+  const dedup=f.store.material(bank.id);
+  assert.deepEqual([dedup.trained,dedup.untrained,dedup.count],[2,1,3]);
 });
