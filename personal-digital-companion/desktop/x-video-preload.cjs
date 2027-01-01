@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('xVideo',{
   reveal:call('reveal'),
   copyPath:call('copy-path'),
   archive:call('archive'),
+  pickLocalVideo:call('pick-local-video'),
+  addLocal:call('add-local'),
   clipboard:call('clipboard'),
   importCookies:call('cookie-import'),
   importCookieFile:call('cookie-file'),

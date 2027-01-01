@@ -3,6 +3,8 @@ import {$,button,duration,element,message,problem,short,target} from './x-video-
 
 const api=window.xVideo,toast=$('#toast'),list=$('#library'),search=$('#search');
 const updateDialog=$('#updateDialog'),cookieDialog=$('#cookieDialog'),cookieText=$('#cookieText'),cookieMessage=$('#cookieMessage');
+const localDialog=$('#localDialog'),localName=$('#localName'),localMessage=$('#localMessage');
+let pickedLocal=null;
 let tab='library',data=null,page=0,reading=0,libraryReading=0,libraryKey='',shown='',queueKey='',confirming='',confirmTimer;
 const thumbs=new Map();
 const observer=new IntersectionObserver(entries=>{
@@ -41,7 +43,7 @@ function act(work){
 function videoCard(item,index){
   const card=element('li','vcard');
   card.style.setProperty('--i',index);
-  const isArticle=item.kind==='article';
+  const isArticle=item.kind==='article',isLocal=item.kind==='local';
   const gone=isArticle?item.missing>0:item.missing===item.files.length;
   card.dataset.tone=item.missing?'warn':'ok';
   const first=Math.max(0,item.files.findIndex(file=>!file.missing));
@@ -56,6 +58,7 @@ function videoCard(item,index){
   box.append(element('span','play-fab',isArticle?'📖':'▶'));
   if(!isArticle&&total)box.append(element('span','thumb-dur',duration(total)));
   if(isArticle)box.append(element('span','thumb-segs','📄 文章'));
+  else if(isLocal){const badge=element('span','thumb-segs','📁 本地');badge.dataset.kind='local';box.append(badge);}
   else if(item.files.length>1)box.append(element('span','thumb-segs',item.files.length+' 段'));
   const title=element('h3','vcard-title',item.name);title.title=item.name;
   const meta=element('div','vcard-meta');
@@ -84,7 +87,8 @@ function videoCard(item,index){
   actions.append(
     button(isArticle?'📖 打开':'▶ 播放','btn-play',play(first)),
     button('📂','',act(()=>api.reveal(item.id)),isArticle?'打开文章目录':'打开所在文件夹'),
-    button('复制地址','btn-copy-path',act(()=>api.copyPath(item.id)),isArticle?'复制 article.md 的完整路径':'复制视频文件的完整路径'),
+    button('复制地址','btn-copy-path',act(()=>api.copyPath(item.id)),isArticle?'复制 article.md 的完整路径':'复制视频文件的完整路径'));
+  if(!isLocal)actions.append(
     button('📦 归档','btn-archive',act(async()=>{
       card.classList.add('archiving');
       try{return await api.archive(item.id);}
@@ -277,6 +281,7 @@ function select(next){
   $('#libraryView').hidden=tab!=='library';
   $('#queueView').hidden=tab!=='queue';
   $('#searchWrap').hidden=tab!=='library';
+  $('#addLocalButton').hidden=tab!=='library';
   $('#main').scrollTop=0;
   if(tab==='library')void showLibrary(true);else drawQueue(true);
 }
@@ -351,6 +356,45 @@ async function cookieAction(work,done){
 $('#cookieSave').onclick=()=>void cookieAction(()=>api.importCookies(cookieText.value),'校验通过，已加密保存。');
 $('#cookieFile').onclick=()=>void cookieAction(()=>api.importCookieFile(),'文件校验通过，已加密保存。导出的 txt 含登录信息，请自行删除。');
 $('#cookieClear').onclick=()=>void cookieAction(()=>api.clearCookies(),'已清空本机保存的 Cookie。');
+
+// ---- 添加本地视频 ----
+function localResult(text,tone){localMessage.hidden=!text;localMessage.textContent=text;localMessage.dataset.tone=tone;}
+async function openLocalPicker(){
+  let picked;
+  try{picked=await api.pickLocalVideo();}
+  catch(error){toast.textContent=message(error);return;}
+  if(!picked)return;
+  pickedLocal=picked;
+  $('#localFileInfo').textContent=`已选文件：${picked.fileName}`;
+  localName.value=picked.name||'';
+  $('#localDestHint').textContent=data?.root?`将移动到：${data.root}`:'';
+  localResult('','');
+  if(!localDialog.open)localDialog.showModal();
+  localName.focus();localName.select();
+}
+async function submitLocal(){
+  if(!pickedLocal)return;
+  const trimmed=localName.value.trim();
+  if(!trimmed){localResult('请输入视频名称','danger');localName.focus();return;}
+  const saveBtn=$('#localSave'),repickBtn=$('#localRepick'),cancelBtn=$('#localCancel');
+  saveBtn.disabled=repickBtn.disabled=cancelBtn.disabled=true;
+  saveBtn.textContent='移动中…';localResult('','');
+  try{
+    const result=await api.addLocal({path:pickedLocal.path,name:trimmed});
+    if(result?.ok){
+      pickedLocal=null;localDialog.close();
+      toast.textContent=result.message;
+      page=0;await refresh();await showLibrary();
+    }else localResult(result?.message||'添加失败','danger');
+  }catch(error){localResult(message(error),'danger');}
+  finally{saveBtn.disabled=repickBtn.disabled=cancelBtn.disabled=false;saveBtn.textContent='✓ 移入并添加';}
+}
+$('#addLocalButton').onclick=()=>void openLocalPicker();
+$('#localRepick').onclick=()=>void openLocalPicker();
+$('#localCancel').onclick=()=>{pickedLocal=null;localDialog.close();};
+$('#localSave').onclick=()=>void submitLocal();
+localName.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();void submitLocal();}};
+localDialog.oncancel=()=>{pickedLocal=null;};
 
 for(const node of document.querySelectorAll('[role=tab]'))node.onclick=()=>select(node.dataset.tab);
 $('#newer').onclick=()=>{page--;void showLibrary(true);};

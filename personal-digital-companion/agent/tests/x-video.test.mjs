@@ -893,3 +893,98 @@ test('宿主：只认两个 X 视频窗口的主框架，剪贴板只返回 X �
   assert.equal(handlers.size,0);
   rmSync(base,{recursive:true,force:true});
 });
+
+test('本地视频：仅名称无地址、移入统一管理目录、重名保护、禁止归档与 catalog 恢复',async()=>{
+  const w=world();
+  const srcDir=mkdtempSync(join(tmpdir(),'feiyue-xv-src-'));
+  try{
+    const src1=join(srcDir,'clip-one.mov');
+    writeFileSync(src1,'local video 1');
+    const res1=await w.core.addLocal({sourcePath:src1,name:'我的收藏'});
+    assert.equal(res1.ok,true);
+    assert.equal(existsSync(src1),false,'源文件应已移走');
+    const dest1=join(w.root,'我的收藏.mov');
+    assert.equal(existsSync(dest1),true,'应移动到统一管理目录');
+    assert.equal(readFileSync(dest1,'utf8'),'local video 1');
+
+    const lib1=w.core.library({query:'我的收藏'});
+    assert.equal(lib1.items.length,1);
+    assert.equal(lib1.items[0].kind,'local');
+    assert.equal(lib1.items[0].url,'');
+    assert.equal(lib1.items[0].name,'我的收藏');
+    assert.equal(lib1.items[0].hasThumb,true);
+    assert.deepEqual(w.core.referencePaths(res1.id),[dest1]);
+    assert.equal((await w.core.play(res1.id)).ok,true);
+    assert.deepEqual(w.state.opened,[dest1]);
+    assert.equal(w.core.reveal(res1.id).ok,true);
+    assert.deepEqual(w.state.shown,[dest1]);
+
+    // 禁止归档
+    assert.throws(()=>w.core.archive(res1.id),/不支持归档/);
+    assert.equal(existsSync(dest1),true);
+
+    // 同名文件移入自动加序号不覆盖
+    const src2=join(srcDir,'second.mov');
+    writeFileSync(src2,'local video 2');
+    const res2=await w.core.addLocal({sourcePath:src2,name:'我的收藏'});
+    assert.equal(res2.file,'我的收藏 (2).mov');
+    assert.equal(existsSync(src2),false);
+    assert.equal(existsSync(join(w.root,'我的收藏 (2).mov')),true);
+
+    // 已在管理目录且已登记的拒绝重复登记
+    await assert.rejects(()=>w.core.addLocal({sourcePath:dest1,name:'重复'}),/已在管理列表中/);
+
+    // 已在管理目录但未登记的文件改名原地登记
+    const loose=join(w.root,'raw.mp4');
+    writeFileSync(loose,'loose video');
+    const res3=await w.core.addLocal({sourcePath:loose,name:'散落视频'});
+    assert.equal(existsSync(loose),false);
+    assert.equal(existsSync(join(w.root,'散落视频.mp4')),true);
+    assert.equal(res3.name,'散落视频');
+
+    // 模拟搬迁到空资料目录，从 catalog.json 恢复无 url 的本地视频
+    const catalog=JSON.parse(readFileSync(join(w.root,'catalog.json'),'utf8'));
+    assert.equal(catalog.items.some(item=>item.id===res1.id&&item.kind==='local'&&item.url===''),true);
+    const freshProfile=mkdtempSync(join(tmpdir(),'feiyue-xv-fresh-'));
+    const safeStorage={isEncryptionAvailable:()=>true,encryptString:x=>Buffer.from(x),decryptString:x=>String(x)};
+    const restored=createXVideo({profile:freshProfile,downloadRoot:w.root,safeStorage,tools:()=>({ytDlp:'',ffmpeg:''}),notify(){},openPath:async()=>'',showItem(){}});
+    const found=restored.library({query:'我的收藏'});
+    assert.equal(found.items.length,2);
+    assert.equal(found.items.every(item=>item.kind==='local'&&item.url===''),true);
+    restored.close();
+    rmSync(freshProfile,{recursive:true,force:true});
+  }finally{
+    rmSync(srcDir,{recursive:true,force:true});
+    w.clean();
+  }
+});
+
+test('宿主：add-local 仅接受通过文件选择器选中的路径',async()=>{
+  const base=mkdtempSync(join(tmpdir(),'feiyue-xv-host-local-'));
+  const dl=join(base,'dl');
+  const sample=join(base,'sample.mp4');
+  writeFileSync(sample,'abc');
+  const handlers=new Map();
+  class BrowserWindow{
+    constructor(){this.destroyed=false;this.webContents={mainFrame:{},send:()=>{},setWindowOpenHandler(){},on(){}};}
+    once(){} isDestroyed(){return this.destroyed;} loadFile(){return Promise.resolve();}
+    show(){} showInactive(){} focus(){} moveTop(){} isVisible(){return true;} setTitleBarOverlay(){} destroy(){this.destroyed=true;}
+  }
+  const electron={BrowserWindow,ipcMain:{handle:(n,f)=>handlers.set(n,f),removeHandler:n=>handlers.delete(n)},
+    shell:{openPath:async()=>'',showItemInFolder(){}},clipboard:{readText:()=>'',writeText(){}},
+    dialog:{showOpenDialog:async()=>({canceled:false,filePaths:[sample]})},safeStorage:null};
+  const root=join(import.meta.dirname,'../..');
+  const host=attachXVideo(electron,{root,bundle:base,profile:base,downloadRoot:dl,notify(){},visible:false});
+  await host.openManage();
+  const owner=host.managePanel.webContents,trusted={sender:owner,senderFrame:owner.mainFrame};
+  await assert.rejects(()=>handlers.get('x-video:add-local')(trusted,{path:sample,name:'未选择'}),/重新选择/);
+  const picked=await handlers.get('x-video:pick-local-video')(trusted);
+  assert.equal(picked.name,'sample');
+  const added=await handlers.get('x-video:add-local')(trusted,{path:picked.path,name:'已选本地'});
+  assert.equal(added.ok,true);
+  assert.equal(existsSync(sample),false);
+  assert.equal(existsSync(join(dl,'已选本地.mp4')),true);
+  await assert.rejects(()=>handlers.get('x-video:add-local')(trusted,{path:picked.path,name:'复用'}),/重新选择/);
+  host.close();
+  rmSync(base,{recursive:true,force:true});
+});

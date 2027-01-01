@@ -1,3 +1,34 @@
+## 2027-01-01 绯月 X 视频管理新增个人本地视频管理
+
+状态为**已安装、独立常驻启动并复测通过，花园登记已完成并签收**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：「我需要建立一个自己的视频管理放到本地的X视频管理中，仅有名称，没有地址，不需要归档，但是需要移动到X视频统一管理地址中」。
+- **核心变更**：
+  - `desktop/x-video.mjs`：新增 `addLocal({ sourcePath, name })`，将本地视频移动到 `downloadRoot`（同盘 `renameSync`，跨盘 `EXDEV` 异步复制并校验大小后重命名再删源文件）；记录为 `kind: 'local'`、`url: ''`、`archivedAt: null`，复用 `ffmpeg` 抽首帧并写入 `catalog.json`；`syncCatalog()` 允许无 `url` 的 `local` 条目恢复；`archive(id)` 拒绝归档 `local` 条目。
+  - `desktop/x-video-host.mjs` / `desktop/x-video-preload.cjs`：新增 IPC `pick-local-video` 与 `add-local`（仅允许提交刚才经文件选择框选中的路径）。
+  - `desktop/x-video.html` / `desktop/x-video-ui.mjs` / `desktop/x-video.css`：「已下载」视图工具条新增 `➕ 本地视频` 按钮与命名弹窗；本地视频卡显示 `📁 本地` 徽标，不渲染 `📦 归档` 按钮，保留播放、打开所在文件夹、复制地址、搜索与分页。
+  - `agent/tests/x-video.test.mjs`：新增本地视频核心与宿主 `add-local` 路径校验 2 条测试。
+- **数据库与配置兼容性**：纯代码发布，不改表结构与配置，无业务库变更（按规则跳过数据库备份）。
+
+### 基线、回退与实测回执
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `c5e31a4`；正式版安装目录 6 个目标文件经核对与 `HEAD` 内容一致。
+- **回退方案**：退出绯月等待 5 秒后，从备份或 `c5e31a4` 还原 `desktop/x-video{,-host,-ui}.{mjs}`, `x-video-preload.cjs`, `x-video.{html,css}` 及 `output/desktop-bundle/x-video.{html,css}`, `x-video-ui.mjs` 并通过桌面快捷方式重新拉起。
+- **实测验证**：
+  - `node --check` 4 个 JS/CJS 文件均通过。
+  - `node --test --test-timeout=20000 personal-digital-companion/agent/tests/x-video.test.mjs` **39/39 通过**。
+  - `node --test --test-timeout=20000 personal-digital-companion/agent/tests/x-article.test.mjs` **7/7 通过**。
+  - **正式版同步与常驻启动验收（2027-01-01 19:30 JST）**：旧进程（PID `22800`）已退出并等待 5 秒确认进程归零且 8765 端口释放；已同步 6 个 `desktop/` 文件与 3 个 `output/desktop-bundle/` 文件并校验 SHA-256 全部一致（`x-video.mjs`: `D830D4E952BE`、`x-video-host.mjs`: `6510D151BECF`、`x-video-preload.cjs`: `B4C8448D19ED`、`x-video.html`: `DDA8F728290C`、`x-video-ui.mjs`: `AD12FF0C515B`、`x-video.css`: `E1C5889FD2CA`）；清除 `ELECTRON_RUN_AS_NODE` 经 `explorer.exe` 拉起桌面快捷方式 `绯月桌宠.lnk`；独立命令复测新主进程 **PID `33864`** 存活（启动 `2027-01-01 19:30:31 JST`，端口 `8765` 归属 PID `33864`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已完成并签收）**：核对线上基线修订 `297`（`绯月（桌面精灵）` `#61` 当前版本 `37.5`），变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `1af86811a3f608d0fbdffc0eb41140a3598a01c6`，未 push 主站），经 `POST /v1/batches` 入队后已核对完成（修订 `298`、`2027-01-01T10:31:54.211Z`）并完成 `ack` 签收（`2027-01-01T10:31:54.729Z`）：
+  - 批次编号：`feiyue-local-video-20270101`
+  - 确认摘要：`3f4ed20731079ae3ee614681e43520764820ac6683e758801a7537bbc643f2e5`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#168` / 明细 `#278`，版本 `37.5 → 37.6`。
+- **未完成验证**：真实 Electron 窗口点击、浅/深色与 360px 实机视觉检查、真实跨盘视频移动待用户实机确认。
+
+---
+
 ## 2026-12-28 绯月陪我学习：题库 AI 解析与整体进度展示
 
 状态为**已安装、独立常驻启动并复测通过，花园登记已入队待回执**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

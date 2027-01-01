@@ -1,6 +1,6 @@
 // X 视频下载的 Electron 宿主：「登记下载」小窗与「X视频管理」窗口、IPC、剪贴板和系统播放器。下载逻辑在 x-video.mjs。
 import {readFile,stat} from 'node:fs/promises';
-import {join,resolve} from 'node:path';
+import {parse,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createXVideo,parseXUrl,readTools} from './x-video.mjs';
 import {createElectronArticleFetcher} from './x-article.mjs';
@@ -15,7 +15,7 @@ const WINDOWS={
 export function attachXVideo(electron,{root,bundle,profile,downloadRoot,notify,visible=true,overrides}){
   const {ipcMain,shell,clipboard,dialog,safeStorage,BrowserWindow,session}=electron;
   const panels={quick:null,manage:null},loading={quick:null,manage:null};
-  let closed=false,tab=null;
+  let closed=false,tab=null,lastPickedLocal='';
   function broadcast(){
     for(const panel of Object.values(panels))if(panel&&!panel.isDestroyed())panel.webContents.send('x-video:changed');
   }
@@ -85,6 +85,21 @@ export function attachXVideo(electron,{root,bundle,profile,downloadRoot,notify,v
       return {message:paths.length===1?'已复制文件地址':`已复制 ${paths.length} 个文件地址`};
     },
     archive:id=>core.archive(id),
+    'pick-local-video':async()=>{
+      const selected=await dialog.showOpenDialog(panels.manage,{title:'选择要移入管理的本地视频',properties:['openFile'],
+        filters:[{name:'视频文件',extensions:['mp4','mov','mkv','webm','avi','m4v','wmv','flv','ts']},{name:'所有文件',extensions:['*']}]});
+      const file=selected.filePaths?.[0];
+      if(selected.canceled||!file)return null;
+      lastPickedLocal=resolve(file);
+      return {path:lastPickedLocal,name:parse(lastPickedLocal).name,fileName:parse(lastPickedLocal).base};
+    },
+    'add-local':async input=>{
+      const chosen=typeof input?.path==='string'?resolve(input.path):'';
+      if(!lastPickedLocal||chosen!==lastPickedLocal)throw Error('请重新选择要移入的视频文件');
+      const result=await core.addLocal({sourcePath:lastPickedLocal,name:input?.name});
+      if(result?.ok)lastPickedLocal='';
+      return result;
+    },
     clipboard:()=>parseXUrl(clipboard.readText(),{allowArticle:true})?.url??'',
     'cookie-import':text=>core.importCookies(text),
     'cookie-file':async()=>{

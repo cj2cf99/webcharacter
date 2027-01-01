@@ -3,7 +3,7 @@
 import {spawn as nodeSpawn,execFileSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {copyFileSync,existsSync,mkdirSync,readdirSync,readFileSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {copyFile,readFile} from 'node:fs/promises';
 import {extname,join,parse,resolve} from 'node:path';
 import {tokyoDay} from './conversation-history.mjs';
 import {ARTICLE_LIMIT_MS,DEFAULT_REPLIES,formatJstIso,normalizeImageUrl,parseArticleFrontmatter,
@@ -212,7 +212,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
           return false;
         }
         for(const entry of catalog.items){
-          if(!safeId(entry?.id)||!entry.url)continue;
+          if(!safeId(entry?.id)||(entry.kind!=='local'&&!entry.url))continue;
           if(entry.dir&&!safeSegment(entry.dir))continue;
           if(entry.archivedDir&&!safeSegment(entry.archivedDir))continue;
           const files=Array.isArray(entry.files)?entry.files.filter(f=>safeSegment(f?.name)):[];
@@ -221,7 +221,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
           if(!exist){
             const {thumb:_dropThumb,...cleanEntry}=entry;
             state.library.push({...cleanEntry,thumb:null,kind:cleanEntry.kind??'video',files,
-              ...((cleanEntry.kind??'video')==='video'&&!cleanEntry.archivedAt&&{thumbPending:true})});
+              ...((cleanEntry.kind??'video')!=='article'&&!cleanEntry.archivedAt&&{thumbPending:true})});
             changed=true;
           }
         }
@@ -911,7 +911,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     const pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
     page=Math.min(pages-1,Math.max(0,Number.isSafeInteger(page)?page:0));
     return {page,pages,total:rows.length,error:loadError||catalogError,items:rows.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(item=>({
-      id:item.id,kind:item.kind??'video',name:item.name,url:item.url,dir:item.dir??'',
+      id:item.id,kind:item.kind??'video',name:item.name,url:item.url??'',dir:item.dir??'',
       finishedAt:item.finishedAt,hasThumb:hasLocalCover(item),missing:missing(item),
       ...(item.kind==='article'&&{repliesCollected:item.repliesCollected??0,mediaCount:item.mediaCount??0,failedMediaCount:item.failedMediaCount??0}),
       files:item.files.map(file=>{const p=itemPath(item,file.name);return {name:file.name,duration:file.duration,missing:!p||!existsSync(p)};})}))};
@@ -1000,6 +1000,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
   function archive(id){
     if(loadError)throw Error(loadError);
     const item=entry(id);
+    if(item.kind==='local')throw Error('本地视频不支持归档');
     if(item.archivedAt)return {ok:true,message:'这条记录已经归档'};
     ensureDisk();
     if(item.kind==='article'){
@@ -1024,6 +1025,61 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
       catch(error){throw Error('归档失败，文件可能正被播放器占用，请关闭后重试。（'+(error.code??error.message)+'）');}
     }
     return markArchived(item,present.length?`已归档 ${present.length} 个文件到 ${archiveDir}`:'原文件已缺失，记录已脱离管理列表');
+  }
+  async function addLocal({sourcePath,name}={}){
+    if(loadError)throw Error(loadError);
+    if(typeof sourcePath!=='string'||!sourcePath.trim())throw Error('请先选择本地视频文件');
+    const src=resolve(sourcePath.trim());
+    if(!existsSync(src))throw Error('源文件不存在：'+src);
+    const srcStat=statSync(src);
+    if(!srcStat.isFile())throw Error('所选路径不是文件：'+src);
+    ensureDisk();
+    const parsed=parse(src);
+    const ext=parsed.ext||'.mp4';
+    const base=sanitizeName(name)||sanitizeName(parsed.name)||defaultName(now());
+    const rootResolved=resolve(downloadRoot);
+    const inRoot=parsed.dir.toLowerCase()===rootResolved.toLowerCase();
+    let stem=base,destName=parsed.base,destPath=src,warning='';
+    if(inRoot){
+      const existing=state.library.find(row=>!row.archivedAt&&row.kind!=='article'&&row.files?.some(f=>f.name?.toLowerCase()===parsed.base.toLowerCase()));
+      if(existing)throw Error('该文件已在管理列表中：'+existing.name);
+      const desired=base+ext;
+      if(desired.toLowerCase()!==parsed.base.toLowerCase()){
+        ({stem,names:[destName]}=freeNames(downloadRoot,base,[ext]));
+        destPath=join(downloadRoot,destName);
+        renameSync(src,destPath);
+      }
+    }else{
+      ({stem,names:[destName]}=freeNames(downloadRoot,base,[ext]));
+      destPath=join(downloadRoot,destName);
+      try{
+        renameSync(src,destPath);
+      }catch(error){
+        if(error.code!=='EXDEV')throw Error('移动文件失败：'+(error.code??error.message));
+        const tempPath=join(downloadRoot,'.moving-'+randomBytes(4).toString('hex')+ext);
+        try{
+          await copyFile(src,tempPath);
+          if(statSync(tempPath).size!==srcStat.size)throw Error('复制后文件大小不一致');
+          renameSync(tempPath,destPath);
+        }catch(copyError){
+          rmSync(tempPath,{force:true});
+          throw Error('移动文件失败：'+(copyError.code??copyError.message));
+        }
+        try{rmSync(src);}
+        catch(removeError){warning='（原文件未能移除，请手动处理：'+(removeError.code??removeError.message)+'）';}
+      }
+    }
+    const id='loc-'+now().toString(36)+'-'+randomBytes(3).toString('hex');
+    const thumb=id+'.jpg';
+    const made=await extractThumb({},tools().ffmpeg,destPath,join(thumbDir,thumb));
+    if(closed){rmSync(join(thumbDir,thumb),{force:true});return {ok:false,message:'绯月正在退出'};}
+    state.library.unshift({
+      id,kind:'local',name:stem,url:'',finishedAt:now(),archivedAt:null,thumb:made?thumb:null,
+      files:[{name:destName,duration:0}]
+    });
+    libraryRevision++;
+    commit();
+    return {ok:true,id,name:stem,file:destName,message:'已移入管理目录并添加：'+stem+warning};
   }
   async function card(targetId){
     let item=state.library.find(row=>row.id===targetId);
@@ -1094,5 +1150,5 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
   save();
   // 续下前照常做当天的版本检查。
   if(restored.length)queueMicrotask(()=>void ensureVersionChecked().catch(()=>{}).finally(pump));
-  return {enqueue,kick:pump,gate,taskAction,decideUpdate,checkVersion,syncCatalog,library,thumbnail,play,referencePaths,reveal,archive,card,importCookies,clearCookies,snapshot,close,archiveDir};
+  return {enqueue,kick:pump,gate,taskAction,decideUpdate,checkVersion,syncCatalog,library,thumbnail,play,referencePaths,reveal,archive,addLocal,card,importCookies,clearCookies,snapshot,close,archiveDir};
 }

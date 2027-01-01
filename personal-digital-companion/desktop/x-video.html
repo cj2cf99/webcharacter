@@ -13,6 +13,7 @@
     <button id="tabQueue" role="tab" type="button" data-tab="queue" data-icon="⚡" aria-selected="false" title="队列与进度"><span>队列与进度</span> <em id="queueCount">0</em><i class="fy-dot" id="queueDot" hidden></i></button>
   </div>
   <span class="grow"></span>
+  <button id="addLocalButton" type="button" title="移入本地视频（仅有名称，不归档）">➕ 本地视频</button>
   <label class="search-wrap" id="searchWrap"><input id="search" type="search" placeholder="搜名称…" aria-label="按名称搜索已下载视频或文章" maxlength="100"></label>
 </nav>
 <main class="fy-scroll" id="main">
@@ -39,5 +40,13 @@
   <div class="cookie-tools"><button type="button" id="cookieFile">📂 选择 cookies.txt</button><button type="button" id="cookieClear" class="danger-outline">清空已存</button></div>
   <p id="cookieMessage" class="dlg-msg" role="status" hidden></p>
   <menu><button type="button" id="cookieClose">关闭</button><button type="button" id="cookieSave" class="primary">✓ 校验并加密保存</button></menu>
+</dialog>
+<dialog id="localDialog" aria-labelledby="localTitle">
+  <h2 id="localTitle">🎬 添加本地视频</h2><p id="localFileInfo" class="dlg-desc"></p>
+  <label class="dlg-field"><span>名称（仅有名称，没有地址，不归档）</span>
+    <input id="localName" type="text" autocomplete="off" maxlength="100" placeholder="请输入视频名称"></label>
+  <p id="localDestHint" class="dlg-meta"></p>
+  <p id="localMessage" class="dlg-msg" role="status" hidden></p>
+  <menu><button type="button" id="localRepick">重新选择</button><button type="button" id="localCancel">取消</button><button type="button" id="localSave" class="primary">✓ 移入并添加</button></menu>
 </dialog>
 <script type="module" src="x-video-ui.mjs"></script></body></html>
