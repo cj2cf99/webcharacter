@@ -174,8 +174,11 @@ function pagedList({list, status, more, path, field, card, empty}) {
 const parameterNames = {
   body:'正文', content:'内容', title:'标题', text:'文字', prompt:'提示词', reflection:'补充说明',
   deadline:'日期（JST）', level:'等级', category:'分类名称', category_id:'分类编号', actualHours:'投入小时',
-  tag_ids:'标签编号', photos:'图片链接', project_name:'计划名称', name:'名称', url:'URL',
+  tag_ids:'标签编号', photos:'图片链接', project_name:'计划名称', name:'名称', url:'URL', kind:'类型',
 };
+const downloadKinds = [['video', '视频'], ['article', '文章']];
+const downloadKindNames = Object.fromEntries(downloadKinds);
+const isArticleUrl = value => /^https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]{1,30}\/article\/[0-9]{1,25}(?:[/?#]|$)/i.test(String(value ?? '').trim());
 const parameterLabel = name => parameterNames[name] ?? name;
 const executorLabel = executor => executor === 'pc' ? '电脑执行' : '绯月自动登记';
 const rawValue = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -187,7 +190,8 @@ function valuesSection(title, data) {
   const fields = elem('dl');
   for (const [label, value] of Object.entries(data)) {
     if (value == null || value === '') continue;
-    fields.append(elem('dt', parameterLabel(label)), elem('dd', rawValue(value)));
+    fields.append(elem('dt', parameterLabel(label)),
+      elem('dd', label === 'kind' ? (downloadKindNames[value] ?? rawValue(value)) : rawValue(value)));
   }
   section.append(fields.childElementCount ? fields : elem('p', '无'));
   return section;
@@ -466,11 +470,24 @@ function option(value, label) {
   return node;
 }
 
+function syncDownloadKind(entries) {
+  const link = entries.find(item => item.name === 'url')?.input;
+  const kind = entries.find(item => item.name === 'kind' && item.input.tagName === 'SELECT')?.input;
+  if (!link || !kind) return;
+  const articleOnly = isArticleUrl(link.value);
+  kind.options[0].disabled = articleOnly;
+  if (articleOnly) kind.value = 'article';
+}
+
 function parameterFields(container,spec,dedicated=false) {
   const entries = Object.entries(spec).map(([name, rule]) => {
-    const label = elem('label', dedicated ? (name === 'url' ? 'URL' : '名称（选填）') : parameterLabel(name));
-    const input = elem(dedicated || rule.type === 'number' ? 'input' : rule.type === 'boolean' ? 'select' : 'textarea');
-    if (dedicated) {
+    const isKind = name === 'kind' && rule.pattern === '^(video|article)$';
+    const label = elem('label', dedicated ? (name === 'url' ? 'URL' : isKind ? '类型' : '名称（选填）') : parameterLabel(name));
+    const input = elem(isKind || rule.type === 'boolean' ? 'select' : dedicated || rule.type === 'number' ? 'input' : 'textarea');
+    if (isKind) {
+      input.append(...downloadKinds.map(([value, text]) => option(value, text)));
+      input.value = 'video';
+    } else if (dedicated) {
       input.type = name === 'url' ? 'url' : 'text';
       input.maxLength = name === 'url' ? 2048 : 100;
     }
@@ -489,12 +506,15 @@ function parameterFields(container,spec,dedicated=false) {
     label.append(input);
     return {name, rule, input, label};
   });
+  const link = entries.find(item => item.name === 'url');
+  const kind = entries.find(item => item.name === 'kind' && item.input.tagName === 'SELECT');
+  if (link && kind) link.input.addEventListener('input', () => syncDownloadKind(entries));
   container.replaceChildren(...entries.map(entry => entry.label));
   return entries;
 }
 
 function readParameters(entries) {
-  return Object.fromEntries(entries.flatMap(({name, rule, input}) => {
+  const params = Object.fromEntries(entries.flatMap(({name, rule, input}) => {
     const text = input.value;
     if (!text && !rule.required) return [];
     const value = rule.type === 'boolean' ? text === 'true' : rule.type === 'number' ? input.valueAsNumber :
@@ -504,6 +524,8 @@ function readParameters(entries) {
       pattern && !pattern.test(value)) throw new Error(parameterLabel(name) + '的格式不符合模板要求');
     return [[name,value]];
   }));
+  if (params.kind === 'video' && isArticleUrl(params.url)) throw new Error('文章链接请选择「文章」类型');
+  return params;
 }
 
 function setDeviceOptions(select,message,result) {
@@ -521,7 +543,8 @@ function setDeviceOptions(select,message,result) {
 
 function visibleParameters(template) {
   const spec = template?.parameter_spec || {};
-  return template?.type === xDownload ? {name:spec.name, url:spec.url} : spec;
+  if (template?.type !== xDownload) return spec;
+  return {name:spec.name, url:spec.url, ...(spec.kind ? {kind:spec.kind} : {})};
 }
 
 function renderFields() {
@@ -545,7 +568,10 @@ async function fillDownloadLink({input, rule}, clipboard, loading) {
   if (edited || input.value || input.disabled || loading !== formLoad || !dialog.open) return;
   const pattern = new RegExp(rule.pattern);
   const link = text.match(/https?:\/\/[^\s<>"']+/g)?.find(url => pattern.test(url));
-  if (link) input.value = link;
+  if (link) {
+    input.value = link;
+    syncDownloadKind(controls);
+  }
 }
 
 async function openCreate(selected) {
