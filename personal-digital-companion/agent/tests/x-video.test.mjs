@@ -774,17 +774,17 @@ test('成品记录版本号在完成和归档时变化',async()=>{
   w.clean();
 });
 
-test('列表每页 8 条由新到旧',async()=>{
+test('列表每页 30 条由新到旧',async()=>{
   const w=world();
-  for(let n=1;n<=9;n++){
+  for(let n=1;n<=31;n++){
     await w.core.enqueue({url:link(n),name:'片'+n});
     await until(()=>w.state.downloads.length===n,'启动 '+n);
     w.state.downloads[n-1].finish();
     await until(()=>w.core.library({}).total===n,'完成 '+n);
   }
   const first=w.core.library({page:0}),second=w.core.library({page:1});
-  assert.deepEqual([first.items.length,second.items.length,first.pages],[8,1,2]);
-  assert.equal(first.items[0].name,stamped('片9'));assert.equal(second.items[0].name,stamped('片1'));
+  assert.deepEqual([first.items.length,second.items.length,first.pages],[30,1,2]);
+  assert.equal(first.items[0].name,stamped('片31'));assert.equal(second.items[0].name,stamped('片1'));
   assert.equal(w.core.library({page:99}).page,1);
   w.clean();
 });

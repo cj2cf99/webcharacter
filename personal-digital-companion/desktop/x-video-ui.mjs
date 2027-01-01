@@ -57,27 +57,30 @@ function videoCard(item,index){
   const total=item.files.reduce((sum,file)=>sum+file.duration,0);
   box.append(element('span','play-fab',isArticle?'📖':'▶'));
   if(!isArticle&&total)box.append(element('span','thumb-dur',duration(total)));
-  if(isArticle)box.append(element('span','thumb-segs','📄 文章'));
-  else if(isLocal){const badge=element('span','thumb-segs','📁 本地');badge.dataset.kind='local';box.append(badge);}
-  else if(item.files.length>1)box.append(element('span','thumb-segs',item.files.length+' 段'));
+  if(isArticle)box.append(element('span','thumb-segs','📄'));
+  else if(isLocal){const badge=element('span','thumb-segs','📁');badge.dataset.kind='local';box.append(badge);}
+  else if(item.files.length>1)box.append(element('span','thumb-segs',item.files.length+'段'));
   const title=element('h3','vcard-title',item.name);title.title=item.name;
   const meta=element('div','vcard-meta');
   const time=element('time','',short.format(item.finishedAt));time.dateTime=new Date(item.finishedAt).toISOString();
   meta.append(time);
   if(isArticle){
-    meta.append(element('span','fy-chip',`${item.repliesCollected??0} 回复 · ${item.mediaCount??0} 媒体`));
+    const stat=element('span','fy-chip',`${item.repliesCollected??0}评·${item.mediaCount??0}图`);
+    stat.title=`${item.repliesCollected??0} 回复 · ${item.mediaCount??0} 媒体`;
+    meta.append(stat);
     if(item.failedMediaCount){
-      const fc=element('span','fy-chip',`⚠ 缺 ${item.failedMediaCount} 媒体`);fc.dataset.tone='warn';meta.append(fc);
+      const fc=element('span','fy-chip',`⚠${item.failedMediaCount}`);fc.dataset.tone='warn';fc.title=`缺 ${item.failedMediaCount} 媒体`;meta.append(fc);
     }
   }
   if(item.missing){
-    const chip=element('span','fy-chip',gone?(isArticle?'⚠ 文章缺失':'⚠ 文件缺失'):`⚠ 缺 ${item.missing} 段`);chip.dataset.tone='warn';meta.append(chip);
+    const chip=element('span','fy-chip',gone?'⚠缺':`⚠${item.missing}`);chip.dataset.tone='warn';
+    chip.title=gone?(isArticle?'文章缺失':'文件缺失'):`缺 ${item.missing} 段`;meta.append(chip);
   }
   card.append(box,title,meta);
   if(!isArticle&&item.files.length>1){
     const parts=element('div','seg-pills');
     item.files.forEach((file,i)=>{
-      const pill=button('▶ '+(i+1),'',play(i),`播放第 ${i+1} 段`+(file.missing?'（文件缺失）':''));
+      const pill=button(String(i+1),'',play(i),`播放第 ${i+1} 段`+(file.missing?'（文件缺失）':''));
       if(file.missing)pill.dataset.missing='';
       parts.append(pill);
     });
@@ -85,11 +88,11 @@ function videoCard(item,index){
   }
   const actions=element('div','vcard-actions');
   actions.append(
-    button(isArticle?'📖 打开':'▶ 播放','btn-play',play(first)),
+    button(isArticle?'📖':'▶','btn-play',play(first),isArticle?'打开文章':'播放视频'),
     button('📂','',act(()=>api.reveal(item.id)),isArticle?'打开文章目录':'打开所在文件夹'),
-    button('复制地址','btn-copy-path',act(()=>api.copyPath(item.id)),isArticle?'复制 article.md 的完整路径':'复制视频文件的完整路径'));
+    button('📋','btn-copy-path',act(()=>api.copyPath(item.id)),isArticle?'复制 article.md 的完整路径':'复制视频文件的完整路径'));
   if(!isLocal)actions.append(
-    button('📦 归档','btn-archive',act(async()=>{
+    button('📦','btn-archive',act(async()=>{
       card.classList.add('archiving');
       try{return await api.archive(item.id);}
       catch(error){card.classList.remove('archiving');throw error;}

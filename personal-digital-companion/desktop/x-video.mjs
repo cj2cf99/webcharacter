@@ -12,7 +12,7 @@ import {ARTICLE_LIMIT_MS,DEFAULT_REPLIES,formatJstIso,normalizeImageUrl,parseArt
 export const MAX_RUNNING=3;
 export const MAX_ARTICLE_RUNNING=1;
 export const RUN_LIMIT_MS=60*60_000;
-export const PAGE_SIZE=8;
+export const PAGE_SIZE=30;
 const RELEASE_URL='https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest';
 const PROGRESS='download:XVP|%(info.playlist_index|1)s|%(info.n_entries|1)s|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.fragment_index)s|%(progress.fragment_count)s';
 const POSTPROCESS='postprocess:XVPP|%(progress.postprocessor)s|%(progress.status)s';

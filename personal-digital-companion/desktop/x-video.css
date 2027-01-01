@@ -48,43 +48,44 @@ main.fy-scroll{box-sizing:border-box;width:100%;padding:10px 12px 14px}
 .search-wrap input{width:160px;max-width:100%}
 #addLocalButton{white-space:nowrap;flex:none}
 
-/* 已下载网格 */
-.lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:9px;margin:0;padding:0;list-style:none}
+/* 已下载网格：5×6 紧凑卡片（每页 30 条） */
+.lib-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:0;padding:0;list-style:none}
 .lib-grid>.fy-empty,.lib-grid>.skeleton-card{grid-column:1/-1}
 .lib-grid>.fy-empty button{margin-top:6px}
-.vcard{--tone:var(--fy-ok);display:grid;gap:6px;align-content:start;min-width:0;padding:8px;border:1px solid var(--fy-line);border-top:3px solid var(--tone);
-  border-radius:var(--fy-radius);background:var(--fy-surface);animation:fy-rise .26s ease-out backwards;animation-delay:calc(var(--i,0) * 30ms);
+.vcard{--tone:var(--fy-ok);display:grid;gap:3px;align-content:start;min-width:0;padding:4px;border:1px solid var(--fy-line);border-top:2px solid var(--tone);
+  border-radius:8px;background:var(--fy-surface);animation:fy-rise .22s ease-out backwards;animation-delay:calc(var(--i,0) * 10ms);
   transition:transform .16s,box-shadow .16s}
-.vcard:hover{transform:translateY(-2px);box-shadow:0 6px 16px #2a1a2418}
+.vcard:hover{transform:translateY(-2px);box-shadow:0 4px 12px #2a1a2418}
 .vcard.archiving{animation:archive-out .34s ease-in forwards;pointer-events:none}
 @keyframes archive-out{to{opacity:0;transform:translateX(22px) scale(.92)}}
-.fy-panel .thumb-box{position:relative;display:block;width:100%;aspect-ratio:16/9;min-height:0;padding:0;border:0;border-radius:7px;overflow:hidden;
+.fy-panel .thumb-box{position:relative;display:block;width:100%;aspect-ratio:16/9;min-height:0;padding:0;border:0;border-radius:5px;overflow:hidden;
   background:color-mix(in srgb,var(--fy-line) 45%,var(--fy-paper))}
 .thumb-box img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .25s}
 .thumb-box img:not([src]){visibility:hidden}
-.thumb-box:hover img{transform:scale(1.04)}
+.thumb-box:hover img{transform:scale(1.05)}
 .thumb-box.skeleton::after,.skeleton-card{background:linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--fy-line) 70%,transparent) 50%,transparent 70%);
   background-size:240% 100%;animation:sweep 1.1s linear infinite}
 .thumb-box.skeleton::after{content:"";position:absolute;inset:0}
-.skeleton-card{height:140px;border-radius:var(--fy-radius)}
+.skeleton-card{height:100px;border-radius:8px}
 @keyframes sweep{from{background-position:150% 0}to{background-position:-100% 0}}
-.thumb-placeholder{display:grid;place-items:center;width:100%;height:100%;font-size:26px;color:var(--fy-muted)}
-.play-fab{position:absolute;inset:0;margin:auto;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#22141db8;color:#fffaf6;
-  border:1.5px solid #fff8;font-size:14px;transition:transform .18s,background-color .18s}
+.thumb-placeholder{display:grid;place-items:center;width:100%;height:100%;font-size:16px;color:var(--fy-muted)}
+.play-fab{position:absolute;inset:0;margin:auto;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#22141db8;color:#fffaf6;
+  border:1px solid #fff8;font-size:10px;transition:transform .18s,background-color .18s}
 .thumb-box:hover .play-fab{transform:scale(1.1);background:var(--fy-accent);color:var(--fy-on-accent)}
-.thumb-dur,.thumb-segs{position:absolute;padding:1px 6px;border-radius:5px;font-size:10.5px;font-variant-numeric:tabular-nums;color:#fff;background:#000a}
-.thumb-dur{right:5px;bottom:5px}
-.thumb-segs{left:5px;top:5px;font-weight:700;color:var(--fy-on-accent);background:var(--fy-accent)}
+.thumb-dur,.thumb-segs{position:absolute;padding:0 4px;border-radius:4px;font-size:9px;line-height:1.45;font-variant-numeric:tabular-nums;color:#fff;background:#000a}
+.thumb-dur{right:3px;bottom:3px}
+.thumb-segs{left:3px;top:3px;font-weight:700;color:var(--fy-on-accent);background:var(--fy-accent)}
 .thumb-segs[data-kind=local]{color:#fff;background:var(--fy-info)}
-.vcard-title{margin:0;font-size:13px;font-weight:650;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.vcard-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--fy-muted);font-variant-numeric:tabular-nums}
-.seg-pills{display:flex;gap:4px;flex-wrap:wrap}
-.fy-panel .seg-pills button{min-height:22px;padding:0 8px;border-radius:999px;font-size:11px}
+.vcard-title{margin:0;font-size:11px;font-weight:650;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vcard-meta{display:flex;align-items:center;gap:3px;min-width:0;font-size:9.5px;line-height:1.2;color:var(--fy-muted);font-variant-numeric:tabular-nums;flex-wrap:nowrap;overflow:hidden}
+.vcard-meta time{flex:none;white-space:nowrap}
+.vcard-meta .fy-chip{min-width:0;padding:0 4px;font-size:9px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg-pills{display:flex;gap:2px;flex-wrap:wrap}
+.fy-panel .seg-pills button{min-height:16px;padding:0 5px;border-radius:999px;font-size:9.5px}
 .fy-panel .seg-pills button[data-missing]{opacity:.55;text-decoration:line-through}
-.vcard-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-.fy-panel .vcard-actions button{min-height:26px;padding:2px 8px;font-size:11.5px;white-space:nowrap}
+.vcard-actions{display:flex;flex-wrap:nowrap;align-items:center;gap:3px}
+.fy-panel .vcard-actions button{flex:1;min-width:0;min-height:20px;padding:0 2px;border-radius:5px;font-size:10.5px;line-height:1;white-space:nowrap}
 .vcard-actions .btn-play{flex:1.2}
-.vcard-actions .btn-archive{flex:1}
 
 /* 队列与进度 */
 .lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -154,7 +155,8 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:
   .fy-seg button:not([aria-selected=true]) span{display:none}
   .fy-seg button:not([aria-selected=true])[data-icon]::before{margin-right:3px}
   .search-wrap{flex:1}.search-wrap input{width:100%}
-  .lib-grid,.lanes{grid-template-columns:minmax(0,1fr)}
+  .lib-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .lanes{grid-template-columns:minmax(0,1fr)}
   .lane.idle{min-height:0}
   .pending-row{flex-wrap:wrap}
   .fy-card[data-tone=danger] .pending-actions{flex-basis:100%;justify-content:flex-end}
