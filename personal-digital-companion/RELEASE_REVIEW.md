@@ -1,3 +1,33 @@
+## 2027-01-01 绯月 X 视频管理：卡片紧凑化（1/4 面积）与每页 30 条（5×6）
+
+状态为**已安装、独立常驻重启复测通过，Git 已推送，花园登记已入队**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：「视频管理这里的展示内容紧凑化，单个内容的展示面积缩小为当前的1/4,每一页展示内容提高到30（5X6）个」。
+- **核心变更**：
+  - `desktop/x-video.mjs`：`PAGE_SIZE` 由 `8` 提升至 `30`。
+  - `desktop/x-video.css`：`.lib-grid` 改为固定 5 列紧凑网格（`repeat(5, minmax(0, 1fr))`，间距 `5px`，`<=560px` 回退 2 列）；缩小卡片内边距、缩略图角标、播放浮钮、标题/时间/徽标字号与入场步进延迟（`10ms`），操作栏收紧为单行 `20px` 高度。
+  - `desktop/x-video-ui.mjs`：底部操作栏改为单行图标按钮（`▶`/`📖`、`📂`、`📋`、`📦`，保留完整 `title` 与可访问性文本），精简角标与文章统计徽标。
+  - `agent/tests/x-video.test.mjs`：分页用例更新为每页 30 条（31 条分 2 页 `[30, 1]`）。
+- **数据库与配置兼容性**：纯代码发布，不改表结构与配置（按规则跳过数据库备份）。
+
+### 基线、回退与实测回执
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `3d929b9`，本次提交并推送 `aff7209`。
+- **回退方案**：退出绯月等待 5 秒后，从 `3d929b9` 还原 `desktop/x-video.mjs`、`desktop/x-video-ui.mjs`、`desktop/x-video.css` 及 `output/desktop-bundle/x-video-ui.mjs`、`output/desktop-bundle/x-video.css` 并通过 `explorer.exe` 拉起快捷方式重启。
+- **实测验证**：
+  - `node --test --test-timeout=30000 agent/tests/x-video.test.mjs` **39/39 通过**。
+  - `node --test --test-timeout=30000 agent/tests/x-article.test.mjs` **7/7 通过**。
+  - **正式版同步与常驻启动验收（2027-01-01 21:00 JST）**：已同步 3 个 `desktop/` 文件与 2 个 `output/desktop-bundle/` 文件并校验 SHA-256 全部一致；停止旧进程等待 5 秒确认进程归零且 `8765` 端口释放，清除 `ELECTRON_RUN_AS_NODE` 经 `explorer.exe` 拉起正式安装版快捷方式；独立命令复测主进程 **PID `23132`**（`electron.exe` 共 5 进程）存活，`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已入队）**：核对线上基线修订 `302`（`绯月（桌面精灵）` `#61` 当前版本 `37.9`），变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `cd0b23e74c6a2ae8540c8876c140823ce5e1f834`，未 push 主站），经用户明确确认后通过 `POST /v1/batches` 入队（`2027-01-01T12:04:52.536Z`，队列第 1 位）：
+  - 批次编号：`feiyue-xvideo-compact-grid-20270101`
+  - 确认摘要：`754624785acf26385242da26ab4aefff15897b38c1576043048d1490f0bfe10d`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#173` / 明细 `#283`，版本 `37.9 → 38.0`。
+- **未完成验证**：真实 Electron 窗口内 5×6 卡片视觉效果与操作交互待用户实机确认。
+
+---
+
 ## 2027-01-01 绯月本地视频管理：默认原名、记忆上次文件夹与多文件批量移入
 
 状态为**已安装、独立常驻重启复测通过，花园登记已完成并签收，Git 已同步**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
