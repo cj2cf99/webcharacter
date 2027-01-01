@@ -15,7 +15,7 @@ const WINDOWS={
 export function attachXVideo(electron,{root,bundle,profile,downloadRoot,notify,visible=true,overrides}){
   const {ipcMain,shell,clipboard,dialog,safeStorage,BrowserWindow,session}=electron;
   const panels={quick:null,manage:null},loading={quick:null,manage:null};
-  let closed=false,tab=null,lastPickedLocal='';
+  let closed=false,tab=null,lastPickedLocals=new Set();
   function broadcast(){
     for(const panel of Object.values(panels))if(panel&&!panel.isDestroyed())panel.webContents.send('x-video:changed');
   }
@@ -86,19 +86,43 @@ export function attachXVideo(electron,{root,bundle,profile,downloadRoot,notify,v
     },
     archive:id=>core.archive(id),
     'pick-local-video':async()=>{
-      const selected=await dialog.showOpenDialog(panels.manage,{title:'选择要移入管理的本地视频',properties:['openFile'],
+      const defaultPath=core.getLastLocalDir();
+      const selected=await dialog.showOpenDialog(panels.manage,{title:'选择要移入管理的本地视频（可多选）',
+        ...(defaultPath&&{defaultPath}),
+        properties:['openFile','multiSelections'],
         filters:[{name:'视频文件',extensions:['mp4','mov','mkv','webm','avi','m4v','wmv','flv','ts']},{name:'所有文件',extensions:['*']}]});
-      const file=selected.filePaths?.[0];
-      if(selected.canceled||!file)return null;
-      lastPickedLocal=resolve(file);
-      return {path:lastPickedLocal,name:parse(lastPickedLocal).name,fileName:parse(lastPickedLocal).base};
+      const files=(selected.filePaths??[]).filter(Boolean).map(p=>resolve(p));
+      if(selected.canceled||!files.length)return null;
+      core.setLastLocalDir(parse(files[0]).dir);
+      lastPickedLocals=new Set(files);
+      return {files:files.map(p=>({path:p,name:parse(p).name,fileName:parse(p).base}))};
     },
     'add-local':async input=>{
-      const chosen=typeof input?.path==='string'?resolve(input.path):'';
-      if(!lastPickedLocal||chosen!==lastPickedLocal)throw Error('请重新选择要移入的视频文件');
-      const result=await core.addLocal({sourcePath:lastPickedLocal,name:input?.name});
-      if(result?.ok)lastPickedLocal='';
-      return result;
+      const rawPaths=Array.isArray(input?.paths)?input.paths:[];
+      const chosen=[...new Set(rawPaths.filter(p=>typeof p==='string'&&p.trim()).map(p=>resolve(p)))];
+      if(!chosen.length||!lastPickedLocals.size||chosen.some(p=>!lastPickedLocals.has(p)))
+        throw Error('请重新选择要移入的视频文件');
+      const isMulti=chosen.length>1;
+      const singleName=isMulti?'':input?.name;
+      const added=[],failed=[];
+      for(const sourcePath of chosen){
+        try{
+          const res=await core.addLocal({sourcePath,name:singleName});
+          if(res?.ok)added.push(res);
+          else failed.push({file:parse(sourcePath).base,error:res?.message||'添加失败'});
+        }catch(error){
+          failed.push({file:parse(sourcePath).base,error:error?.message||'添加失败'});
+        }
+      }
+      lastPickedLocals.clear();
+      if(!isMulti){
+        if(added.length)return added[0];
+        return {ok:false,added,failed,message:failed[0]?.error||'添加失败'};
+      }
+      const msg=failed.length
+        ?`已移入 ${added.length} 个，失败 ${failed.length} 个（${failed[0].file}：${failed[0].error}）`
+        :`已批量移入 ${added.length} 个本地视频`;
+      return {ok:added.length>0,added,failed,message:msg};
     },
     clipboard:()=>parseXUrl(clipboard.readText(),{allowArticle:true})?.url??'',
     'cookie-import':text=>core.importCookies(text),

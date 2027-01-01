@@ -139,6 +139,8 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:
 .dlg-field{display:grid;gap:5px;font-size:12px}
 .dlg-field input{box-sizing:border-box;width:100%;min-height:30px}
 .dlg-meta{margin:6px 0 0;font-size:11.5px;color:var(--fy-muted);overflow-wrap:anywhere}
+.local-file-list{margin:0 0 6px;padding:6px 10px;max-height:130px;overflow:auto;list-style:none;border:1px solid var(--fy-line);border-radius:8px;background:var(--fy-surface);font-size:12px;display:grid;gap:3px}
+.local-file-list li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Cookie 属于登录信息，粘贴后遮挡显示。 */
 .dlg-field textarea{box-sizing:border-box;width:100%;resize:vertical;font:11.5px/1.4 Consolas,monospace;-webkit-text-security:disc}
 .dlg-field textarea::placeholder{-webkit-text-security:none}

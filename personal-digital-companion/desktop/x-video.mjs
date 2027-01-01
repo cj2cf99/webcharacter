@@ -116,7 +116,7 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
   const dataDir=join(profile,'x-video'),stateFile=join(dataDir,'state.json'),thumbDir=join(dataDir,'thumbs'),cookieFile=join(dataDir,'cookies.bin');
   const partial=join(downloadRoot,'.downloading'),archiveDir=join(downloadRoot,'archive'),catalogFile=join(downloadRoot,'catalog.json');
   const running=new Map();// 任务编号 → 本次运行；进程或抓取完全退出后才移除。
-  let state={tasks:[],library:[],check:null,cookieAt:null,lastRoot:''},loadError='',catalogError='',catalogReady=false,closed=false,libraryRevision=0,catalogRevision=-1;
+  let state={tasks:[],library:[],check:null,cookieAt:null,lastRoot:'',lastLocalDir:''},loadError='',catalogError='',catalogReady=false,closed=false,libraryRevision=0,catalogRevision=-1;
   let checking=null,updating=null,updateRequested=false,updateError='',emitTimer=null;
   const safeSegment=s=>typeof s==='string'&&s.length>0&&s!=='.'&&s!=='..'&&!/[\\/]/.test(s);
   const safeId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(s);
@@ -1081,6 +1081,20 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
     commit();
     return {ok:true,id,name:stem,file:destName,message:'已移入管理目录并添加：'+stem+warning};
   }
+  function getLastLocalDir(){
+    const dir=typeof state.lastLocalDir==='string'?state.lastLocalDir.trim():'';
+    if(!dir)return '';
+    try{return statSync(dir).isDirectory()?dir:'';}catch{return '';}
+  }
+  function setLastLocalDir(dir){
+    if(loadError||typeof dir!=='string')return;
+    const cleaned=dir.trim();
+    if(!cleaned)return;
+    try{if(!statSync(cleaned).isDirectory())return;}catch{return;}
+    if(state.lastLocalDir===cleaned)return;
+    state.lastLocalDir=cleaned;
+    save();
+  }
   async function card(targetId){
     let item=state.library.find(row=>row.id===targetId);
     if(!item){syncCatalog();item=state.library.find(row=>row.id===targetId);}
@@ -1150,5 +1164,5 @@ export function createXVideo({profile,downloadRoot='F:\\Xdownload',tools,safeSto
   save();
   // 续下前照常做当天的版本检查。
   if(restored.length)queueMicrotask(()=>void ensureVersionChecked().catch(()=>{}).finally(pump));
-  return {enqueue,kick:pump,gate,taskAction,decideUpdate,checkVersion,syncCatalog,library,thumbnail,play,referencePaths,reveal,archive,addLocal,card,importCookies,clearCookies,snapshot,close,archiveDir};
+  return {enqueue,kick:pump,gate,taskAction,decideUpdate,checkVersion,syncCatalog,library,thumbnail,play,referencePaths,reveal,archive,addLocal,getLastLocalDir,setLastLocalDir,card,importCookies,clearCookies,snapshot,close,archiveDir};
 }

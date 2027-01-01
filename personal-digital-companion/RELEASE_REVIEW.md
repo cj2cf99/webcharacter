@@ -1,3 +1,36 @@
+## 2027-01-01 绯月本地视频管理：默认原名、记忆上次文件夹与多文件批量移入
+
+状态为**已安装、独立常驻重启复测通过，花园登记已完成并签收，Git 已同步**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。
+
+### 需求与前后行为
+
+- **用户需求**：
+  1. 「默认先选择视频，视频原名称即默认名称」
+  2. 「需要自动记录上一次的加载文件夹，并且支持多文件一起选择加载，多文件时不支持名称编辑。」
+- **核心变更**：
+  - `desktop/x-video.mjs`：`state.json` 新增 `lastLocalDir` 字段，兼容旧记录；新增 `getLastLocalDir()`（目录不存在时回退为空）与 `setLastLocalDir(dir)`（校验有效目录后持久化）。
+  - `desktop/x-video-host.mjs`：`pick-local-video` 开启 `multiSelections`、传入 `defaultPath` 并记录首文件目录、返回 `{ files }`；`add-local` 接收 `{ paths, name }` 并逐项校验均来自本次选择，多文件时强制忽略 `name` 按原名批量移入并汇总结果。
+  - `desktop/x-video.html` / `desktop/x-video-ui.mjs` / `desktop/x-video.css`：单文件默认填入原名、光标置于末尾且留空回退原名；多文件展示紧凑滚动文件列表并隐藏禁用名称输入框，按钮显示 `✓ 批量移入 (N)`。
+  - `agent/tests/x-video.test.mjs`：更新宿主测试覆盖多文件、目录记忆与重启持久化。
+- **数据库与配置兼容性**：纯代码发布，不改表结构（按规则跳过数据库备份）。
+
+### 基线、回退与实测回执
+
+- **源码基线**：分支 `codex/workspace-checkpoint-20261120`，基线提交 `39d7c37`。
+- **回退方案**：退出绯月等待 5 秒后，从本次备份目录或 `39d7c37` 还原 `desktop/x-video{,-host,-ui}.{mjs}`、`desktop/x-video.{html,css}` 及 `output/desktop-bundle/x-video.{html,css}`、`output/desktop-bundle/x-video-ui.mjs` 并经桌面快捷方式重新拉起。
+- **实测验证**：
+  - `node --check`：`x-video.mjs`、`x-video-host.mjs`、`x-video-ui.mjs` 均通过。
+  - `node --test --test-timeout=20000 personal-digital-companion/agent/tests/x-video.test.mjs` **39/39 通过**。
+  - `node --test --test-timeout=20000 personal-digital-companion/agent/tests/x-article.test.mjs` **7/7 通过**。
+  - **正式版同步与常驻启动验收（2027-01-01 19:43 JST）**：旧主进程（PID `33864`）已退出并等待 5 秒确认进程归零、`8765` 端口释放；已同步 5 个 `desktop/` 文件与 3 个 `output/desktop-bundle/` 文件并校验 SHA-256 全部一致（`x-video.mjs`: `F4D183C7E153`、`x-video-host.mjs`: `D16A532FBDBD`、`x-video.html`: `AF73141E7B95`、`x-video-ui.mjs`: `6AC91983F84E`、`x-video.css`: `C47D4CC795A9`）；清除 `ELECTRON_RUN_AS_NODE` 经 `explorer.exe` 拉起桌面快捷方式 `绯月桌宠.lnk`；独立命令复测新主进程 **PID `29456`** 存活（启动 `2027-01-01 19:43:51 JST`，端口 `8765` 归属 PID `29456`），`GET http://127.0.0.1:8765/infoguide` 返回 `HTTP 200`。
+- **花园登记回执（已完成并签收）**：核对线上基线修订 `298`（`绯月（桌面精灵）` `#61` 当前版本 `37.6`），变更包提交至 `G:\cloudflare\myapp` 本地 `main`（提交 `6912070232854f31b31c61c393450e43b9640b3f`，未 push 主站），经 `POST /v1/batches` 入队后已核对完成（修订 `299`、`2027-01-01T10:47:45.487Z`）并完成 `ack` 签收（`2027-01-01T10:47:47.656Z`）：
+  - 批次编号：`feiyue-local-video-batch-20270101`
+  - 确认摘要：`73b17e883f5fcfff494c94b14ea94a51a51e55ece2feb5d2606fb32613741e08`
+  - 登记内容：归属「网页角色组件」`#16` → 「绯月（桌面精灵）」`#61`，新增部署 `#169` / 明细 `#279`，版本 `37.6 → 37.7`。
+- **未完成验证**：真实 Electron 窗口点击、多文件批量移入与记忆目录实机效果待用户确认。
+
+---
+
 ## 2027-01-01 绯月 X 视频管理新增个人本地视频管理
 
 状态为**已安装、独立常驻启动并复测通过，花园登记已完成并签收**。目标为 Windows 正式版 `G:\selftool\.release-feiyue-handbook-desktop-20261120\personal-digital-companion`。

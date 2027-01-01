@@ -43,8 +43,9 @@
 </dialog>
 <dialog id="localDialog" aria-labelledby="localTitle">
   <h2 id="localTitle">🎬 添加本地视频</h2><p id="localFileInfo" class="dlg-desc"></p>
-  <label class="dlg-field"><span>名称（仅有名称，没有地址，不归档）</span>
-    <input id="localName" type="text" autocomplete="off" maxlength="100" placeholder="请输入视频名称"></label>
+  <ul id="localFileList" class="local-file-list" hidden></ul>
+  <label class="dlg-field" id="localNameField"><span>名称（留空默认使用原文件名，没有地址，不归档）</span>
+    <input id="localName" type="text" autocomplete="off" maxlength="100" placeholder="留空默认使用原文件名"></label>
   <p id="localDestHint" class="dlg-meta"></p>
   <p id="localMessage" class="dlg-msg" role="status" hidden></p>
   <menu><button type="button" id="localRepick">重新选择</button><button type="button" id="localCancel">取消</button><button type="button" id="localSave" class="primary">✓ 移入并添加</button></menu>

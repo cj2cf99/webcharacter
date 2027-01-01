@@ -959,12 +959,14 @@ test('本地视频：仅名称无地址、移入统一管理目录、重名保�
   }
 });
 
-test('宿主：add-local 仅接受通过文件选择器选中的路径',async()=>{
+test('宿主：add-local 仅接受通过文件选择器选中的路径、记忆上次文件夹且多文件不改名',async()=>{
   const base=mkdtempSync(join(tmpdir(),'feiyue-xv-host-local-'));
-  const dl=join(base,'dl');
-  const sample=join(base,'sample.mp4');
-  writeFileSync(sample,'abc');
-  const handlers=new Map();
+  const dl=join(base,'dl'),srcDir=join(base,'videos');
+  mkdirSync(srcDir,{recursive:true});
+  const sample=join(srcDir,'sample.mp4'),multi1=join(srcDir,'clipA.mp4'),multi2=join(srcDir,'clipB.mov');
+  writeFileSync(sample,'abc');writeFileSync(multi1,'m1');writeFileSync(multi2,'m2');
+  const handlers=new Map(),dialogCalls=[];
+  let nextFiles=[sample];
   class BrowserWindow{
     constructor(){this.destroyed=false;this.webContents={mainFrame:{},send:()=>{},setWindowOpenHandler(){},on(){}};}
     once(){} isDestroyed(){return this.destroyed;} loadFile(){return Promise.resolve();}
@@ -972,19 +974,46 @@ test('宿主：add-local 仅接受通过文件选择器选中的路径',async()=
   }
   const electron={BrowserWindow,ipcMain:{handle:(n,f)=>handlers.set(n,f),removeHandler:n=>handlers.delete(n)},
     shell:{openPath:async()=>'',showItemInFolder(){}},clipboard:{readText:()=>'',writeText(){}},
-    dialog:{showOpenDialog:async()=>({canceled:false,filePaths:[sample]})},safeStorage:null};
+    dialog:{showOpenDialog:async(_win,opts)=>{dialogCalls.push(opts);return {canceled:false,filePaths:nextFiles};}},safeStorage:null};
   const root=join(import.meta.dirname,'../..');
   const host=attachXVideo(electron,{root,bundle:base,profile:base,downloadRoot:dl,notify(){},visible:false});
   await host.openManage();
   const owner=host.managePanel.webContents,trusted={sender:owner,senderFrame:owner.mainFrame};
-  await assert.rejects(()=>handlers.get('x-video:add-local')(trusted,{path:sample,name:'未选择'}),/重新选择/);
+  await assert.rejects(()=>handlers.get('x-video:add-local')(trusted,{paths:[sample],name:'未选择'}),/重新选择/);
+
+  // 单文件选择并改名；首次无上次文件夹
   const picked=await handlers.get('x-video:pick-local-video')(trusted);
-  assert.equal(picked.name,'sample');
-  const added=await handlers.get('x-video:add-local')(trusted,{path:picked.path,name:'已选本地'});
+  assert.equal(dialogCalls[0].defaultPath,undefined);
+  assert.equal(dialogCalls[0].properties.includes('multiSelections'),true);
+  assert.equal(picked.files.length,1);
+  assert.equal(picked.files[0].name,'sample');
+  const added=await handlers.get('x-video:add-local')(trusted,{paths:[picked.files[0].path],name:'已选本地'});
   assert.equal(added.ok,true);
   assert.equal(existsSync(sample),false);
   assert.equal(existsSync(join(dl,'已选本地.mp4')),true);
-  await assert.rejects(()=>handlers.get('x-video:add-local')(trusted,{path:picked.path,name:'复用'}),/重新选择/);
+  await assert.rejects(()=>handlers.get('x-video:add-local')(trusted,{paths:[picked.files[0].path],name:'复用'}),/重新选择/);
+
+  // 多文件选择：自动带出上次文件夹，强制忽略传入的 name 按各自原名移入
+  nextFiles=[multi1,multi2];
+  const pickedMulti=await handlers.get('x-video:pick-local-video')(trusted);
+  assert.equal(dialogCalls[1].defaultPath,srcDir,'应记忆上次加载文件夹');
+  assert.equal(pickedMulti.files.length,2);
+  const addedMulti=await handlers.get('x-video:add-local')(trusted,{paths:pickedMulti.files.map(f=>f.path),name:'不应生效的名称'});
+  assert.equal(addedMulti.ok,true);
+  assert.equal(addedMulti.added.length,2);
+  assert.equal(addedMulti.failed.length,0);
+  assert.equal(existsSync(multi1),false);
+  assert.equal(existsSync(multi2),false);
+  assert.equal(existsSync(join(dl,'clipA.mp4')),true);
+  assert.equal(existsSync(join(dl,'clipB.mov')),true);
+  assert.equal(existsSync(join(dl,'不应生效的名称.mp4')),false);
   host.close();
+
+  // 重启后仍记住上次加载文件夹；文件夹删除后自动回退为空
+  const host2=attachXVideo(electron,{root,bundle:base,profile:base,downloadRoot:dl,notify(){},visible:false});
+  assert.equal(host2.core.getLastLocalDir(),srcDir);
+  rmSync(srcDir,{recursive:true,force:true});
+  assert.equal(host2.core.getLastLocalDir(),'');
+  host2.close();
   rmSync(base,{recursive:true,force:true});
 });

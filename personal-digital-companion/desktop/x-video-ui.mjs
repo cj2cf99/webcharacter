@@ -3,8 +3,8 @@ import {$,button,duration,element,message,problem,short,target} from './x-video-
 
 const api=window.xVideo,toast=$('#toast'),list=$('#library'),search=$('#search');
 const updateDialog=$('#updateDialog'),cookieDialog=$('#cookieDialog'),cookieText=$('#cookieText'),cookieMessage=$('#cookieMessage');
-const localDialog=$('#localDialog'),localName=$('#localName'),localMessage=$('#localMessage');
-let pickedLocal=null;
+const localDialog=$('#localDialog'),localName=$('#localName'),localNameField=$('#localNameField'),localFileList=$('#localFileList'),localMessage=$('#localMessage');
+let pickedLocals=[];
 let tab='library',data=null,page=0,reading=0,libraryReading=0,libraryKey='',shown='',queueKey='',confirming='',confirmTimer;
 const thumbs=new Map();
 const observer=new IntersectionObserver(entries=>{
@@ -359,42 +359,66 @@ $('#cookieClear').onclick=()=>void cookieAction(()=>api.clearCookies(),'已清�
 
 // ---- 添加本地视频 ----
 function localResult(text,tone){localMessage.hidden=!text;localMessage.textContent=text;localMessage.dataset.tone=tone;}
+function localSubmitLabel(){return pickedLocals.length>1?`✓ 批量移入 (${pickedLocals.length})`:'✓ 移入并添加';}
 async function openLocalPicker(){
   let picked;
   try{picked=await api.pickLocalVideo();}
   catch(error){toast.textContent=message(error);return;}
-  if(!picked)return;
-  pickedLocal=picked;
-  $('#localFileInfo').textContent=`已选文件：${picked.fileName}`;
-  localName.value=picked.name||'';
+  const files=picked?.files??[];
+  if(!files.length)return;
+  pickedLocals=files;
+  const isMulti=files.length>1;
+  const saveBtn=$('#localSave');
+  saveBtn.textContent=localSubmitLabel();
   $('#localDestHint').textContent=data?.root?`将移动到：${data.root}`:'';
   localResult('','');
+  if(isMulti){
+    $('#localFileInfo').textContent=`已选 ${files.length} 个视频（按各自原文件名批量移入，不支持改名，没有地址，不归档）`;
+    localFileList.replaceChildren(...files.map(file=>{const li=element('li','',file.fileName);li.title=file.fileName;return li;}));
+    localFileList.hidden=false;
+    localNameField.hidden=true;
+    localName.disabled=true;
+    localName.value='';
+  }else{
+    const defaultName=files[0].name||'';
+    $('#localFileInfo').textContent=`已选文件：${files[0].fileName}`;
+    localFileList.hidden=true;
+    localFileList.replaceChildren();
+    localNameField.hidden=false;
+    localName.disabled=false;
+    localName.value=defaultName;
+    localName.placeholder=defaultName?`留空默认：${defaultName}`:'留空默认使用原文件名';
+  }
   if(!localDialog.open)localDialog.showModal();
-  localName.focus();localName.select();
+  if(isMulti)saveBtn.focus();
+  else{
+    localName.focus();
+    try{localName.setSelectionRange(localName.value.length,localName.value.length);}catch{}
+  }
 }
 async function submitLocal(){
-  if(!pickedLocal)return;
-  const trimmed=localName.value.trim();
-  if(!trimmed){localResult('请输入视频名称','danger');localName.focus();return;}
+  if(!pickedLocals.length)return;
+  const isMulti=pickedLocals.length>1;
+  const chosenName=isMulti?'':(localName.value.trim()||pickedLocals[0].name||'');
   const saveBtn=$('#localSave'),repickBtn=$('#localRepick'),cancelBtn=$('#localCancel');
   saveBtn.disabled=repickBtn.disabled=cancelBtn.disabled=true;
   saveBtn.textContent='移动中…';localResult('','');
   try{
-    const result=await api.addLocal({path:pickedLocal.path,name:trimmed});
+    const result=await api.addLocal({paths:pickedLocals.map(f=>f.path),name:chosenName});
     if(result?.ok){
-      pickedLocal=null;localDialog.close();
+      pickedLocals=[];localDialog.close();
       toast.textContent=result.message;
       page=0;await refresh();await showLibrary();
     }else localResult(result?.message||'添加失败','danger');
   }catch(error){localResult(message(error),'danger');}
-  finally{saveBtn.disabled=repickBtn.disabled=cancelBtn.disabled=false;saveBtn.textContent='✓ 移入并添加';}
+  finally{saveBtn.disabled=repickBtn.disabled=cancelBtn.disabled=false;saveBtn.textContent=localSubmitLabel();}
 }
 $('#addLocalButton').onclick=()=>void openLocalPicker();
 $('#localRepick').onclick=()=>void openLocalPicker();
-$('#localCancel').onclick=()=>{pickedLocal=null;localDialog.close();};
+$('#localCancel').onclick=()=>{pickedLocals=[];localDialog.close();};
 $('#localSave').onclick=()=>void submitLocal();
 localName.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();void submitLocal();}};
-localDialog.oncancel=()=>{pickedLocal=null;};
+localDialog.oncancel=()=>{pickedLocals=[];};
 
 for(const node of document.querySelectorAll('[role=tab]'))node.onclick=()=>select(node.dataset.tab);
 $('#newer').onclick=()=>{page--;void showLibrary(true);};
